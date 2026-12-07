@@ -11,23 +11,28 @@
  * carries a private `/PLP` entry holding the exact kind, stroke and text size. Standard
  * viewers ignore it; this application uses it to restore its own state without loss.
  */
-import type { AnnotKind, AnnotPoint, AnnotRect } from '../annotations/model.js';
+import type { AnnotKind, AnnotPoint, AnnotRect, PageEditKind } from '../annotations/model.js';
+import { loadAnnotationFont } from './truetype.js';
+import { buildToUnicode, buildWidths, freeTextAppearance } from './annotation-font.js';
 import { PdfDocument, type PageRecord } from './document.js';
 import {
   array,
   dict,
   formatNumber,
   hexText,
+  literal,
   name,
   num,
   ref,
   serializeValue,
   type PdfDict,
+  type PdfRef,
   type PdfValue,
 } from './syntax.js';
 
 export interface PdfAnnotationInput {
   kind: AnnotKind;
+  pageEdit?: PageEditKind | undefined;
   /** `#rrggbb`. */
   color: string;
   /** Bounding box in display page space: origin top-left, y down, unrotated. */
@@ -43,6 +48,8 @@ export interface PdfAnnotationInput {
   author?: string | undefined;
   /** Standard stamp name, written as `/Name`. */
   stampName?: string | undefined;
+  /** JPEG image for an `image-stamp`, with pixel dimensions. */
+  image?: { bytes: Uint8Array; width: number; height: number } | undefined;
   /** Replies in the annotation's thread, written as `/IRT` text annotations. */
   replies?: Array<{ author: string; text: string }> | undefined;
 }
@@ -154,8 +161,14 @@ function subtypeFor(kind: AnnotKind): string {
     case 'callout': return 'FreeText';
     case 'measure-distance': return 'Line';
     case 'measure-perimeter': return 'PolyLine';
-    case 'measure-area': return 'Polygon';
-    case 'stamp': return 'Stamp';
+    case 'measure-area':
+    case 'measure-free-area':
+    case 'polygon':
+    case 'cloud': return 'Polygon';
+    case 'polyline':
+    case 'measure-free-perimeter': return 'PolyLine';
+    case 'stamp':
+    case 'image-stamp': return 'Stamp';
   }
 }
 
@@ -192,6 +205,7 @@ function buildAnnotation(
   mapper: PageMapper,
   pageRef: PdfValue,
   fontRef: PdfValue | null,
+  unicodeFontRef: PdfValue | null = null,
 ): PdfDict {
   const entries: Record<string, PdfValue> = {};
   const rgb = toRgb(input.color);
@@ -275,6 +289,35 @@ function buildAnnotation(
       entries['Measure'] = measureDict();
       break;
     }
+    case 'measure-free-area':
+    case 'measure-free-perimeter': {
+      const stroke = input.strokes?.[0] ?? [];
+      entries['Vertices'] = array(stroke.flatMap((p) => mapper.point(p).map((v) => num(v))));
+      entries['IT'] = name(input.kind === 'measure-free-area' ? 'PolygonDimension' : 'PolyLineDimension');
+      entries['Measure'] = measureDict();
+      break;
+    }
+    case 'polygon':
+    case 'polyline':
+    case 'cloud': {
+      const stroke = input.strokes?.[0] ?? [];
+      entries['Vertices'] = array(stroke.flatMap((p) => mapper.point(p).map((v) => num(v))));
+      // `/IT` distinguishes a plain markup polygon from a measurement in readers
+      // that do not understand the private `/PLP` entry.
+      if (input.kind === 'cloud') {
+        entries['IT'] = name('PolygonCloud');
+        // Standard cloud style: /BE describes the effect while /BS stays solid.
+        entries['BE'] = dict({ S: name('C'), I: num(1) });
+      }
+      break;
+    }
+    case 'rect':
+      if (input.pageEdit === 'cover') {
+        entries['IC'] = array([num(1), num(1), num(1)]);
+        entries['CA'] = num(1);
+        entries['Border'] = array([num(0), num(0), num(0)]);
+      }
+      break;
     case 'textbox':
     case 'callout': {
       const size = input.fontSize ?? 12;
@@ -288,7 +331,15 @@ function buildAnnotation(
         const [x1, y1] = mapper.rect(box);
         entries['CL'] = array([num(x1), num(y1), num(x1 - 18), num(y1 - 18)]);
       }
-      if (fontRef) entries['DR'] = fontRef;
+      if (fontRef || (input.pageEdit === 'text' && unicodeFontRef)) {
+        const fonts = new Map<string, PdfValue>();
+        if (fontRef) fonts.set('Helv', fontRef);
+        if (input.pageEdit === 'text' && unicodeFontRef) fonts.set('PLPUF', unicodeFontRef);
+        entries['DR'] = dict({ Font: dict(Object.fromEntries([...fonts].map(([key, value]) => [key, value]))) });
+      }
+      if (input.pageEdit === 'text') {
+        entries['DA'] = hexText(`/PLPUF ${formatNumber(size)} Tf 0 0 0 rg`);
+      }
       break;
     }
   }
@@ -301,6 +352,9 @@ function buildAnnotation(
   if (input.strokeWidth !== undefined) privateEntries['W'] = num(input.strokeWidth);
   if (input.strokeDash !== undefined) privateEntries['D'] = { kind: 'bool', value: input.strokeDash };
   if (input.fontSize !== undefined) privateEntries['F'] = num(input.fontSize);
+  if (input.image) privateEntries['IW'] = num(input.image.width);
+  if (input.image) privateEntries['IH'] = num(input.image.height);
+  if (input.pageEdit) privateEntries['PE'] = name(input.pageEdit);
   entries['PLP'] = dict(privateEntries);
 
   return dict(entries);
@@ -463,10 +517,17 @@ export function setDictEntry(body: string, key: string, valueText: string): stri
 
 // ------------------------------------------------------------------ the update
 
+export interface PageContentEdit {
+  operators: string;
+  images?: Array<{ name: string; bytes: Uint8Array; width: number; height: number }>;
+}
+
 export interface PageAnnotationUpdate {
   /** Zero-based index into the document's pages. */
   pageIndex: number;
   annotations: PdfAnnotationInput[];
+  /** Permanent content appended before the updated annotation dictionary. */
+  contentEdit?: PageContentEdit;
   /**
    * Object numbers already on this page that the annotations above replace.
    *
@@ -493,9 +554,13 @@ export async function writeAnnotations(
   }
   const pages = await doc.pages();
   if (pages.length === 0) throw new Error('没有找到可写入的页面');
+  const root = await doc.dict(doc.rootRef);
 
-  const total = updates.reduce((sum, update) => sum + update.annotations.length, 0);
-  if (total === 0 && updates.every((u) => (u.replacedSources ?? []).length === 0)) {
+  const hasPageWork = updates.some(
+    (update) => update.annotations.length > 0 || (update.replacedSources ?? []).length > 0
+      || (update.contentEdit?.operators.length ?? 0) > 0,
+  );
+  if (!hasPageWork) {
     return { bytes: original, annotationsWritten: 0, pagesTouched: 0, writtenByPage: new Map() };
   }
 
@@ -506,8 +571,14 @@ export async function writeAnnotations(
   const needsFont = updates.some((update) => update.annotations.some((a) => TEXT_KINDS.has(a.kind)));
   const fontNumber = needsFont ? allocate() : null;
   const fontRef = fontNumber === null ? null : ref(fontNumber, 0);
+  const needsUnicodeFont = updates.some((update) => update.annotations.some((a) => a.pageEdit === 'text'));
+  const unicodeFont = needsUnicodeFont ? await loadAnnotationFont() : null;
+  const existingUnicodeFont = await findUnicodeFontRef(doc, root);
+  const unicodeFontNumber = existingUnicodeFont?.num ?? (unicodeFont ? allocate() : null);
+  const unicodeFontRef = unicodeFontNumber === null ? null : ref(unicodeFontNumber, existingUnicodeFont?.gen ?? 0);
+  const unicodeGlyphs = new Map<number, number>();
 
-  const appended: Array<{ num: number; text: string }> = [];
+  const appended: Array<{ num: number; text?: string; bytes?: Uint8Array }> = [];
   const touched: Array<{ num: number; gen: number; text: string }> = [];
   const writtenByPage = new Map<number, number[]>();
   let annotationsWritten = 0;
@@ -517,14 +588,54 @@ export async function writeAnnotations(
     // A page with no annotations left still has work to do when something was removed:
     // its `/Annots` has to be rebuilt without them.
     const dropped = new Set(update.replacedSources ?? []);
-    if (!page || (update.annotations.length === 0 && dropped.size === 0)) continue;
+    const contentEdit = update.contentEdit?.operators ? update.contentEdit : null;
+    if (!page || (update.annotations.length === 0 && dropped.size === 0 && !contentEdit)) continue;
     const mapper = new PageMapper(page.mediaBox);
     const pageRef = ref(page.num, page.gen);
 
     const annotNumbers: number[] = [];
     for (const input of update.annotations) {
       const objectNumber = allocate();
-      const built = buildAnnotation(input, mapper, pageRef, fontRef);
+      const built = buildAnnotation(input, mapper, pageRef, fontRef, unicodeFontRef);
+      if (input.pageEdit === 'text' && input.kind === 'textbox' && unicodeFont && unicodeFontNumber !== null) {
+        const width = input.rect?.w ?? 200;
+        const height = input.rect?.h ?? 44;
+        const appearanceNumber = allocate();
+        const appearance = freeTextAppearance(unicodeFont, input.note ?? '', width, height, input.fontSize ?? 16);
+        for (const [gid, cp] of appearance.glyphs) unicodeGlyphs.set(gid, cp);
+        const appearanceStream = `<< /Type /XObject /Subtype /Form /BBox [0 0 ${formatNumber(width)} ${formatNumber(height)}] `
+          + `/Resources << /Font << /PLPUF ${unicodeFontNumber} 0 R >> >> /Length ${byteLength(appearance.operators)} >>\n`
+          + `stream\n${appearance.operators}\nendstream`;
+        appended.push({ num: appearanceNumber, text: appearanceStream });
+        built.value.set('AP', dict({ N: ref(appearanceNumber, 0) }));
+      }
+      if (input.kind === 'image-stamp' && input.image) {
+        const imageNumber = allocate();
+        const appearanceNumber = allocate();
+        const width = input.rect?.w ?? 100;
+        const height = input.rect?.h ?? 100;
+        const appearance = dict({
+          Type: name('XObject'),
+          Subtype: name('Form'),
+          BBox: array([num(0), num(0), num(width), num(height)]),
+          Resources: dict({ XObject: dict({ Im0: ref(imageNumber, 0) }) }),
+          Length: num(0),
+        });
+        const operators = `q\n${formatNumber(width)} 0 0 ${formatNumber(height)} 0 0 cm\n/Im0 Do\nQ`;
+        // Uncompressed appearance content keeps its byte length easy to audit.
+        appearance.value.set('Length', num(byteLength(operators)));
+        built.value.set('AP', dict({ N: ref(appearanceNumber, 0) }));
+        const privateEntry = built.value.get('PLP');
+        if (privateEntry?.kind === 'dict') privateEntry.value.set('I', ref(imageNumber, 0));
+        appended.push({
+          num: imageNumber,
+          bytes: imageObjectBytes(imageNumber, input.image),
+        });
+        appended.push({
+          num: appearanceNumber,
+          text: `${serializeValue(appearance)}\nstream\n${operators}\nendstream`,
+        });
+      }
       appended.push({ num: objectNumber, text: serializeValue(built) });
       annotNumbers.push(objectNumber);
 
@@ -549,13 +660,33 @@ export async function writeAnnotations(
       (entry) => !(entry.kind === 'ref' && dropped.has(entry.num)),
     );
     const annotsArray = array([...existing, ...annotNumbers.map((n) => ref(n, 0))]);
-    writtenByPage.set(update.pageIndex + 1, [...annotNumbers]);
     const annotsNumber = allocate();
     appended.push({ num: annotsNumber, text: serializeValue(annotsArray) });
 
     const body = await pageBodyText(doc, page);
     if (body === null) continue;
-    touched.push({ num: page.num, gen: page.gen, text: setDictEntry(body, 'Annots', `${annotsNumber} 0 R`) });
+    let pageBody = setDictEntry(body, 'Annots', `${annotsNumber} 0 R`);
+
+    if (contentEdit) {
+      const contentNumber = allocate();
+      appended.push({
+        num: contentNumber,
+        text: `<< /Length ${byteLength(contentEdit.operators)} >>\nstream\n${contentEdit.operators}\nendstream`,
+      });
+      pageBody = await appendPageContent(doc, page, pageBody, ref(contentNumber, 0));
+      const imageResources = new Map<string, number>();
+      for (const image of contentEdit.images ?? []) {
+        const imageNumber = allocate();
+        imageResources.set(image.name, imageNumber);
+        appended.push({ num: imageNumber, bytes: imageObjectBytes(imageNumber, image) });
+      }
+      if (imageResources.size > 0) {
+        pageBody = await addPageImageResources(doc, page, pageBody, imageResources);
+      }
+    }
+
+    touched.push({ num: page.num, gen: page.gen, text: pageBody });
+    writtenByPage.set(update.pageIndex + 1, [...annotNumbers]);
     annotationsWritten += update.annotations.length;
   }
 
@@ -577,6 +708,55 @@ export async function writeAnnotations(
     });
   }
 
+  let catalogUpdate: { num: number; gen: number; text: string } | null = null;
+  if (unicodeFont && unicodeFontNumber !== null) {
+    const cidNumber = existingUnicodeFont ? await findCidFontNumber(doc, existingUnicodeFont) : allocate();
+    const descriptorNumber = existingUnicodeFont ? await findFontDescriptorNumber(doc, existingUnicodeFont) : allocate();
+    const fontFileNumber = existingUnicodeFont ? await findFontFileNumber(doc, existingUnicodeFont) : allocate();
+    const toUnicodeNumber = allocate();
+    const widths = buildWidths(unicodeFont, unicodeGlyphs.keys());
+    const widthArray = array(widths.flatMap(({ gid, width }) => [num(gid), array([num(width)])]));
+    const toUnicode = buildToUnicode(unicodeGlyphs);
+    appended.push({
+      num: toUnicodeNumber,
+      text: `<< /Length ${byteLength(toUnicode)} >>\nstream\n${toUnicode}\nendstream`,
+    });
+    appended.push({
+      num: cidNumber,
+      text: serializeValue(dict({
+        Type: name('Font'), Subtype: name('CIDFontType2'), BaseFont: name('DroidSansFallback'),
+        CIDSystemInfo: dict({ Registry: literal('Adobe'), Ordering: literal('Identity'), Supplement: num(0) }),
+        FontDescriptor: ref(descriptorNumber, 0), DW: num(1000), W: widthArray,
+        CIDToGIDMap: name('Identity'),
+      })),
+    });
+    if (!existingUnicodeFont) {
+      appended.push({
+        num: descriptorNumber,
+        text: serializeValue(dict({
+          Type: name('FontDescriptor'), FontName: name('DroidSansFallback'),
+          Flags: num(4), FontBBox: array(unicodeFont.scaledBBox().map(num)),
+          ItalicAngle: num(0), Ascent: num(800), Descent: num(-200), CapHeight: num(700),
+          StemV: num(80), FontFile2: ref(fontFileNumber, 0),
+        })),
+      });
+      appended.push({ num: fontFileNumber, bytes: fontFile2ObjectBytes(fontFileNumber, unicodeFont.bytes) });
+    }
+    appended.push({
+      num: unicodeFontNumber,
+      text: serializeValue(dict({
+        Type: name('Font'), Subtype: name('Type0'), BaseFont: name('DroidSansFallback'),
+        Encoding: name('Identity-H'), DescendantFonts: array([ref(cidNumber, 0)]),
+        ToUnicode: ref(toUnicodeNumber, 0),
+      })),
+    });
+    if (!existingUnicodeFont && root && doc.rootRef?.kind === 'ref') {
+      const entries = new Map(root.value);
+      entries.set('PLPUnicodeFont', ref(unicodeFontNumber, 0));
+      catalogUpdate = { num: doc.rootRef.num, gen: doc.rootRef.gen, text: serializeValue({ kind: 'dict', value: entries }) };
+    }
+  }
+
   // ---- serialise the appended section ----
   const chunks: string[] = [];
   let offset = original.length;
@@ -589,22 +769,29 @@ export async function writeAnnotations(
   }
 
   const xrefEntries = new Map<number, number>();
+  const xrefGenerations = new Map<number, number>();
 
+  const prefix = chunks.shift() ?? '';
   for (const object of appended) {
     xrefEntries.set(object.num, offset);
-    const text = `${object.num} 0 obj\n${object.text}\nendobj\n`;
-    chunks.push(text);
-    offset += byteLength(text);
+    if (object.bytes) {
+      offset += object.bytes.length;
+    } else {
+      const text = `${object.num} 0 obj\n${object.text ?? ''}\nendobj\n`;
+      chunks.push(text);
+      offset += byteLength(text);
+    }
   }
-  for (const object of touched) {
+  for (const object of [...touched, ...(catalogUpdate ? [catalogUpdate] : [])]) {
     xrefEntries.set(object.num, offset);
+    xrefGenerations.set(object.num, object.gen);
     const text = `${object.num} ${object.gen} obj\n${object.text}\nendobj\n`;
     chunks.push(text);
     offset += byteLength(text);
   }
 
   const xrefOffset = offset;
-  const xrefText = buildXrefTable(xrefEntries);
+  const xrefText = buildXrefTable(xrefEntries, xrefGenerations);
   chunks.push(xrefText);
   offset += byteLength(xrefText);
 
@@ -625,19 +812,47 @@ export async function writeAnnotations(
   const trailerText = `trailer\n${serializeValue(dict(trailer))}\nstartxref\n${xrefOffset}\n%%EOF\n`;
   chunks.push(trailerText);
 
-  const bytes = concat([original, latin1(chunks.join(''))]);
+  // Text objects and binary image objects were measured in sequence. Rebuild the
+  // exact same sequence rather than appending all text after the JPEG bytes.
+  const ordered: Uint8Array[] = [original, latin1(prefix)];
+  let textIndex = 0;
+  for (const object of appended) {
+    if (object.bytes) ordered.push(object.bytes);
+    else ordered.push(latin1(chunks[textIndex++] ?? ''));
+  }
+  while (textIndex < chunks.length) ordered.push(latin1(chunks[textIndex++] ?? ''));
+  const bytes = concat(ordered);
   return { bytes, annotationsWritten, pagesTouched: touched.length, writtenByPage };
 }
 
-/** Existing `/Annots` references, so an update does not drop annotations already there. */
+/**
+ * Existing annotation values, so an update does not drop annotations already there.
+ *
+ * `/Annots` itself may be a direct array or an indirect array. It must never be
+ * appended as one of its own elements. Older builds also produced nested arrays
+ * here; flatten those on the next save instead of preserving the corruption.
+ */
 async function collectAnnotRefs(doc: PdfDocument, page: PageRecord): Promise<PdfValue[]> {
   if (!page.annots) return [];
-  if (page.annots.kind === 'ref') return [page.annots];
-  const resolved = await doc.array(page.annots);
   const out: PdfValue[] = [];
-  for (const entry of resolved?.value ?? []) {
-    if (entry.kind === 'ref') out.push(entry);
-  }
+  const visit = async (value: PdfValue): Promise<void> => {
+    if (value.kind === 'array') {
+      for (const item of value.value) await visit(item);
+      return;
+    }
+    if (value.kind === 'ref') {
+      const target = await doc.getObject(value.num);
+      if (target?.kind === 'array') {
+        await visit(target);
+        return;
+      }
+      out.push(value);
+      return;
+    }
+    // Direct annotation dictionaries are unusual but legal enough to preserve.
+    if (value.kind === 'dict' && value.value.get('Subtype')) out.push(value);
+  };
+  await visit(page.annots);
   return out;
 }
 
@@ -650,8 +865,40 @@ async function pageBodyText(doc: PdfDocument, page: PageRecord): Promise<string 
   return serializeValue(value);
 }
 
+async function appendPageContent(
+  doc: PdfDocument,
+  page: PageRecord,
+  body: string,
+  contentRef: PdfRef,
+): Promise<string> {
+  const dict = await doc.dict(await doc.getObject(page.num));
+  const contents = dict?.value.get('Contents');
+  const refText = `${contentRef.num} ${contentRef.gen} R`;
+  if (!contents) return setDictEntry(body, 'Contents', refText);
+  if (contents.kind === 'array') {
+    const items = contents.value.map((item) => serializeValue(item));
+    return setDictEntry(body, 'Contents', `[${[...items, refText].join(' ')}]`);
+  }
+  return setDictEntry(body, 'Contents', `[${serializeValue(contents)} ${refText}]`);
+}
+
+async function addPageImageResources(
+  doc: PdfDocument,
+  page: PageRecord,
+  body: string,
+  images: ReadonlyMap<string, number>,
+): Promise<string> {
+  const resourcesValue = await doc.dict(page.resources ?? undefined);
+  const resources = new Map<string, PdfValue>(resourcesValue?.value ?? []);
+  const xobjectsValue = await doc.dict(resources.get('XObject') ?? undefined);
+  const xobjects = new Map<string, PdfValue>(xobjectsValue?.value ?? []);
+  for (const [name, objectNumber] of images) xobjects.set(name, ref(objectNumber, 0));
+  resources.set('XObject', { kind: 'dict', value: xobjects });
+  return setDictEntry(body, 'Resources', serializeValue({ kind: 'dict', value: resources }));
+}
+
 /** A classic cross-reference table, one subsection per contiguous run. */
-function buildXrefTable(entries: Map<number, number>): string {
+function buildXrefTable(entries: Map<number, number>, generations: ReadonlyMap<number, number>): string {
   const numbers = [...entries.keys()].sort((a, b) => a - b);
   const lines: string[] = ['xref\n', '0 1\n', '0000000000 65535 f \n'];
   let index = 0;
@@ -662,15 +909,74 @@ function buildXrefTable(entries: Map<number, number>): string {
     const count = end - index + 1;
     lines.push(`${start} ${count}\n`);
     for (let i = index; i <= end; i++) {
-      lines.push(`${String(entries.get(numbers[i]!)).padStart(10, '0')} 00000 n \n`);
+      const number = numbers[i]!;
+      const generation = generations.get(number) ?? 0;
+      lines.push(`${String(entries.get(number)).padStart(10, '0')} ${String(generation).padStart(5, '0')} n \n`);
     }
     index = end + 1;
   }
   return lines.join('');
 }
 
+async function findUnicodeFontRef(
+  _doc: PdfDocument,
+  root: PdfDict | null,
+): Promise<PdfRef | null> {
+  const value = root?.value.get('PLPUnicodeFont');
+  return value?.kind === 'ref' ? value : null;
+}
+
+async function findCidFontNumber(doc: PdfDocument, fontRef: PdfRef): Promise<number> {
+  const font = await doc.dict(fontRef);
+  const descendants = await doc.array(font?.value.get('DescendantFonts'));
+  const first = descendants?.value[0];
+  if (first?.kind === 'ref') return first.num;
+  throw new Error('已有 Unicode 字体缺少 DescendantFonts 引用');
+}
+
+async function findFontDescriptorNumber(doc: PdfDocument, fontRef: PdfRef): Promise<number> {
+  const cidNumber = await findCidFontNumber(doc, fontRef);
+  const cid = await doc.dict(ref(cidNumber, 0));
+  const descriptor = cid?.value.get('FontDescriptor');
+  if (descriptor?.kind === 'ref') return descriptor.num;
+  throw new Error('已有 Unicode 字体缺少 FontDescriptor');
+}
+
+async function findFontFileNumber(doc: PdfDocument, fontRef: PdfRef): Promise<number> {
+  const descriptorNumber = await findFontDescriptorNumber(doc, fontRef);
+  const descriptor = await doc.dict(ref(descriptorNumber, 0));
+  const file = descriptor?.value.get('FontFile2');
+  if (file?.kind === 'ref') return file.num;
+  throw new Error('已有 Unicode 字体缺少 FontFile2');
+}
+
+function fontFile2ObjectBytes(objectNumber: number, bytes: Uint8Array): Uint8Array {
+  // The embedded program is stored verbatim. TrueType already has compact tables;
+  // avoiding a second compression pass keeps byte offsets simple and portable.
+  const uncompressed = `${objectNumber} 0 obj\n<< /Length1 ${bytes.length} /Length ${bytes.length} >>\nstream\n`;
+  return concat([latin1(uncompressed), bytes, latin1('\nendstream\nendobj\n')]);
+}
+
+function imageObjectBytes(
+  objectNumber: number,
+  image: { bytes: Uint8Array; width: number; height: number },
+): Uint8Array {
+  const header = `${objectNumber} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${image.width} ` +
+    `/Height ${image.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 ` +
+    `/Filter /DCTDecode /Length ${image.bytes.length} >>\nstream\n`;
+  return concat([latin1(header), image.bytes, latin1('\nendstream\nendobj\n')]);
+}
+
 function byteLength(text: string): number {
-  return text.length;
+  let length = 0;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code <= 0x7f) length += 1;
+    else if (code <= 0x7ff) length += 2;
+    else if (code >= 0xd800 && code <= 0xdbff) { length += 4; i++; }
+    else length += 3;
+  }
+  return length;
 }
 
 function latin1(text: string): Uint8Array {

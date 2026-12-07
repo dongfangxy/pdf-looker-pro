@@ -7,6 +7,7 @@
  *  - `renderPage` paints one page into a canvas at the requested scale/rotation.
  */
 import type { PDFPageProxy, PageViewport } from 'pdfjs-dist';
+import type { OptionalContentConfig } from 'pdfjs-dist/types/src/display/optional_content_config.js';
 
 export type PdfPage = PDFPageProxy;
 
@@ -37,6 +38,7 @@ export interface RenderOptions {
   rotation: number;
   /** Device pixel ratio used to keep output crisp on HiDPI displays. */
   dpr: number;
+  optionalContentConfigPromise?: Promise<OptionalContentConfig | undefined>;
 }
 
 export interface RenderedPage {
@@ -53,7 +55,7 @@ export interface RenderedPage {
  * Paints `page` into `canvas`, resizing the backing store for the device pixel ratio.
  */
 export async function renderPage(page: PdfPage, canvas: HTMLCanvasElement, opts: RenderOptions): Promise<RenderedPage> {
-  const { scale, rotation, dpr } = opts;
+  const { scale, rotation, dpr, optionalContentConfigPromise } = opts;
   const viewport = page.getViewport({ scale, rotation });
 
   const cssW = Math.floor(viewport.width);
@@ -67,11 +69,12 @@ export async function renderPage(page: PdfPage, canvas: HTMLCanvasElement, opts:
   const ctx = canvas.getContext('2d', { alpha: false });
   if (!ctx) throw new Error('2D canvas context unavailable');
 
-  // pdf.js v5 takes the canvas itself; `canvasContext` is now a legacy option.
+  const optionalContent = optionalContentConfigPromise ? await optionalContentConfigPromise : undefined;
   await page.render({
     canvas,
     viewport,
     transform: [dpr, 0, 0, dpr, 0, 0],
+    ...(optionalContent ? { optionalContentConfigPromise: Promise.resolve(optionalContent) } : {}),
   }).promise;
 
   return { viewport, size: { width: cssW, height: cssH } };

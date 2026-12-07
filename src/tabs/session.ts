@@ -13,6 +13,15 @@ import { PRODUCT_NAME } from '../product.js';
 
 let counter = 0;
 
+export interface SessionAttachment {
+  /** Stable within this session; not persisted in the PDF. */
+  id: string;
+  name: string;
+  description?: string;
+  bytes: Uint8Array;
+  mime?: string;
+}
+
 export class DocumentSession {
   readonly id: string;
   readonly annotations = new AnnotationStore();
@@ -44,6 +53,25 @@ export class DocumentSession {
    * already written, and would resurrect one the reader had deleted.
    */
   sourceObjects = new Map<number, number[]>();
+
+  /** Whether PDF/sidecar annotation state has been loaded for this session. */
+  annotationsLoaded = false;
+
+  /** Page structure differs from the last saved file even when annotations are clean. */
+  structureDirty = false;
+
+  /** A background form save replaced the pdf.js proxy and its controls need reloading. */
+  formsStale = false;
+
+  /** Document-level attachments loaded from the current PDF, including unsaved edits. */
+  attachments: SessionAttachment[] | null = null;
+  /** Embedded-file additions/removals differ from the last saved PDF. */
+  attachmentsDirty = false;
+
+  /** Legacy /Info edits differ from the last saved PDF. */
+  metadataDirty = false;
+
+  metadata: { title: string; author: string; subject: string; keywords: string } | null = null;
 
   /** View position captured when the user switched away from this tab. */
   snapshot: Partial<ViewerState> | null = null;

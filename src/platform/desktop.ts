@@ -66,8 +66,9 @@ interface DesktopBridge {
   versions: { electron: string; chrome: string };
   setMenu(descriptor: MenuDescriptor): Promise<boolean>;
   setWindowTitle(title: string, edited: boolean): Promise<boolean>;
-  openFileDialog(): Promise<OpenedFile | null>;
+  openFileDialog(options?: { title?: string; filters?: { name: string; extensions: string[] }[] }): Promise<OpenedFile | null>;
   saveFileDialog(options: { title?: string; defaultPath?: string; filters?: { name: string; extensions: string[] }[] }): Promise<string | null>;
+  confirmUnsaved(options?: { title?: string; message?: string }): Promise<'save' | 'discard' | 'cancel'>;
   writeFile(path: string, bytes: Uint8Array): Promise<{ ok: boolean; path?: string; error?: string }>;
   readFile(path: string): Promise<OpenedFile | null>;
   /**

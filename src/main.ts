@@ -14,7 +14,7 @@
  */
 import './styles/main.css';
 import { openFromArrayBuffer, type OpenedDocument } from './viewer/pdf-document.js';
-import { Viewer, type ViewMode, type ViewerState } from './viewer/viewer.js';
+import { Viewer, renderDocumentPageBitmap, type OutlineEntry, type ViewMode, type ViewerState } from './viewer/viewer.js';
 import { ThumbnailStrip } from './sidebar/thumbnails.js';
 import { renderOutline } from './sidebar/outline.js';
 import {
@@ -24,7 +24,7 @@ import {
   saveSavedSearches,
   type SavedSearch,
 } from './search/saved.js';
-import { SearchResults, type ExternalHit } from './sidebar/search-results.js';
+import { SearchResults, type ExternalHit, type ExtraSearchHit } from './sidebar/search-results.js';
 import { AnnotationPanel } from './sidebar/annotations.js';
 import { ToolManager, type ToolName } from './tools/tool-manager.js';
 import { FindIndex } from './tools/find.js';
@@ -33,14 +33,23 @@ import { buildPrintDocument, disposePrintDocument, parsePageRange } from './tool
 import { showPageOpsDialog, type PageOperation } from './ui/pages-dialog.js';
 import { showPrintDialog } from './ui/print-dialog.js';
 import { documentKey, loadProgress, saveProgress } from './viewer/progress.js';
-import { showChoiceDialog, showConfirmDialog, showInputDialog, showPackDialog, showPromptDialog } from './ui/dialog.js';
+import { addBookmark, listBookmarks, removeBookmark } from './viewer/bookmarks.js';
+import { loadLayerVisibility, saveLayerVisibility } from './viewer/layers.js';
+import { showAttachmentsDialog, showBookmarksDialog, showChoiceDialog, showConfirmDialog, showInputDialog, showLayersDialog, showMetadataEditor, showPackDialog, showPromptDialog, showUnsavedDialog } from './ui/dialog.js';
 import { showSettingsDialog, type SettingsField } from './ui/settings-dialog.js';
 import { showAboutDialog } from './ui/about-dialog.js';
 import { ENGINE_LICENCE, ENGINE_NAME, LICENCE_NOTE, PRODUCT_AUTHOR, PRODUCT_DESCRIPTION, PRODUCT_EMAIL, PRODUCT_NAME, PRODUCT_TAGLINE, PRODUCT_VERSION } from './product.js';
 import { loadResourcePack, type ResourcePack } from './assets/registry.js';
 import { AnnotationLayer, annotationKindForTool } from './annotations/layer.js';
 import { writeAnnotations, type PdfAnnotationInput } from './pdf/annotate.js';
-import { readAnnotations, readFormFields } from './pdf/import.js';
+import { writeAttachments } from './pdf/attachments.js';
+import { readMetadata, writeMetadata, type DocumentMetadata } from './pdf/metadata.js';
+import { decodeFdf, decodeXfdf, encodeFdf, encodeXfdf } from './forms/data-format.js';
+import { recognizeCanvas, terminateOcr, type OcrLanguage } from './ocr/engine.js';
+import { showOcrDialog, showOcrSetupDialog, ocrPlainText, type OcrDialogController, type OcrPageResult } from './ui/ocr-dialog.js';
+import { verifySignature } from './signatures/verify.js';
+import { showSignaturesDialog, type SignatureRow, type SignaturesDialogController } from './ui/signatures-dialog.js';
+import { hasPdfAnnotationState, readAnnotations, readFormFields } from './pdf/import.js';
 import { flattenPage, type FlattenInput } from './pdf/flatten.js';
 import { readUserUnit } from './tools/measure.js';
 import { createPdf, type NewPage } from './pdf/create.js';
@@ -52,7 +61,7 @@ import { PdfDocument } from './pdf/document.js';
 import type { PdfValue } from './pdf/syntax.js';
 import { builtinStyles, StyleStore, type AnnotationStyle } from './annotations/styles.js';
 import type { MeasureUnit } from './tools/measure.js';
-import type { Annotation } from './annotations/model.js';
+import type { Annotation, AnnotRect, PageEditKind } from './annotations/model.js';
 import {
   DEFAULT_STAMP,
   STAMP_IDS,
@@ -64,7 +73,8 @@ import {
 import { AnnotationStore, DEFAULT_COLORS, PALETTE, parseAnnotations, type AnnotKind } from './annotations/model.js';
 import { packAnnotations, sidecarPathFor, unpackAnnotations } from './annotations/sidecar.js';
 import { applyMenu, desktop, isDesktop, setWindowTitle, type MenuDescriptor, type MenuItem } from './platform/desktop.js';
-import { DocumentSession } from './tabs/session.js';
+import { FormLayer } from './forms/form-layer.js';
+import { DocumentSession, type SessionAttachment } from './tabs/session.js';
 import { TabBar } from './tabs/tab-bar.js';
 import { CMD, DIALOG, PROPS_ITEM, i18n, validateLanguagePack } from './i18n/index.js';
 
@@ -133,6 +143,9 @@ const ui = {
   flatten: mustFind<HTMLButtonElement>('btn-flatten'),
   annotStamp: mustFind<HTMLButtonElement>('annot-stamp'),
   stampPick: mustFind<HTMLButtonElement>('btn-stamp-pick'),
+  editCover: mustFind<HTMLButtonElement>('edit-cover'),
+  editText: mustFind<HTMLButtonElement>('edit-text'),
+  editImage: mustFind<HTMLButtonElement>('edit-image'),
   scroll: mustFind<HTMLDivElement>('scroll-container'),
   dropHint: mustFind<HTMLDivElement>('drop-hint'),
   dropTitle: mustFind<HTMLDivElement>('drop-title'),
@@ -157,6 +170,12 @@ const ui = {
   annotArrow: mustFind<HTMLButtonElement>('annot-arrow'),
   annotTextbox: mustFind<HTMLButtonElement>('annot-textbox'),
   annotCallout: mustFind<HTMLButtonElement>('annot-callout'),
+  annotPolygon: mustFind<HTMLButtonElement>('annot-polygon'),
+  annotPolyline: mustFind<HTMLButtonElement>('annot-polyline'),
+  annotCloud: mustFind<HTMLButtonElement>('annot-cloud'),
+  annotImageStamp: mustFind<HTMLButtonElement>('annot-image-stamp'),
+  measureFreeArea: mustFind<HTMLButtonElement>('measure-free-area'),
+  measureFreePerimeter: mustFind<HTMLButtonElement>('measure-free-perimeter'),
   measureDistance: mustFind<HTMLButtonElement>('measure-distance'),
   measurePerimeter: mustFind<HTMLButtonElement>('measure-perimeter'),
   measureArea: mustFind<HTMLButtonElement>('measure-area'),
@@ -198,6 +217,10 @@ const ui = {
   findClose: mustFind<HTMLButtonElement>('find-close'),
   findCaseLabel: mustFind<HTMLLabelElement>('find-case-label'),
   findWordLabel: mustFind<HTMLLabelElement>('find-word-label'),
+  findAnnot: mustFind<HTMLInputElement>('find-annot'),
+  findOutline: mustFind<HTMLInputElement>('find-outline'),
+  findAnnotLabel: mustFind<HTMLLabelElement>('find-annot-label'),
+  findOutlineLabel: mustFind<HTMLLabelElement>('find-outline-label'),
 };
 
 if (new URLSearchParams(location.search).get('debug') === 'text') {
@@ -206,6 +229,10 @@ if (new URLSearchParams(location.search).get('debug') === 'text') {
 
 // Test seams, opt-in by query parameter.
 const debugFlag = new URLSearchParams(location.search).get('debug');
+let rewriteDelayMs = 0;
+async function testRewriteDelay(): Promise<void> {
+  if (rewriteDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, rewriteDelayMs));
+}
 if (debugFlag === 'i18n') {
   const hooks = window as unknown as Record<string, unknown>;
   hooks['__i18n'] = i18n;
@@ -220,6 +247,7 @@ if (debugFlag === 'res') {
 if (debugFlag === 'p5') {
   const hooks = window as unknown as Record<string, unknown>;
   hooks['__store'] = () => annotations;
+  hooks['__selectAnnotation'] = (id: string | null) => annotationLayer.select(id);
   // Late-bound: the viewer is constructed further down, after the debug hooks.
   Object.defineProperty(window, '__viewer', { get: () => viewer });
   hooks['__setViewMode'] = (mode: ViewMode) => setViewMode(mode);
@@ -228,6 +256,105 @@ if (debugFlag === 'p5') {
     annotations.add({ page, kind, color: DEFAULT_COLORS[kind], rect: { x, y, w, h } });
   };
   hooks['__saveAnnotations'] = () => saveAnnotations();
+  hooks['__savePdfNow'] = () => saveIntoPdf({ force: true });
+  hooks['__exportImageOnlyCopy'] = () => exportImageOnlyCopy(true);
+  hooks['__saveAsPdf'] = () => saveIntoPdf({ force: true, saveAs: true });
+  hooks['__metadataState'] = () => ({ ...(activeSession?.metadata ?? null), dirty: activeSession?.metadataDirty ?? false });
+  hooks['__setMetadata'] = async (patch: DocumentMetadata) => {
+    const session = activeSession;
+    if (!session) return false;
+    const original = await readMetadata(new Uint8Array(session.bytes ?? new ArrayBuffer(0)));
+    session.metadata = { ...original, ...patch };
+    session.metadataDirty = true;
+    renderTabs();
+    void refreshTitle();
+    return true;
+  };
+  hooks['__openPdfForTest'] = async (bytes: Uint8Array) => openFromArrayBuffer(toArrayBuffer(bytes), 'pixel-check.pdf');
+  hooks['__addPageEdit'] = async (edit: {
+    page: number; kind: PageEditKind; rect: AnnotRect; text?: string;
+    image?: { bytes: number[]; width: number; height: number };
+  }) => {
+    const base = { page: edit.page, rect: { ...edit.rect }, pageEdit: edit.kind };
+    if (edit.kind === 'cover') {
+      annotations.add({ ...base, kind: 'rect', color: '#ffffff', strokeWidth: 0 });
+    } else if (edit.kind === 'text') {
+      annotations.add({ ...base, kind: 'textbox', color: '#111827', note: edit.text ?? '', fontSize: 16 });
+    } else {
+      annotations.add({
+        ...base, kind: 'image-stamp', color: '#2f6bd8', strokeWidth: 0,
+        image: edit.image ? { bytes: Uint8Array.from(edit.image.bytes), width: edit.image.width, height: edit.image.height } : undefined,
+      });
+    }
+    history.record(snapshotAnnotations());
+    await refreshTitle();
+    return true;
+  };
+  hooks['__signatureState'] = async () => {
+    const doc = activeSession?.opened?.doc;
+    if (!doc) return [];
+    const raw = await doc.getSignatures().catch(() => null);
+    return raw ?? [];
+  };
+  hooks['__verifyFirstSignature'] = async () => {
+    const session = activeSession;
+    const doc = session?.opened?.doc;
+    if (!doc) return null;
+    const raw = await doc.getSignatures();
+    const first = raw?.[0] as Record<string, unknown> | undefined;
+    if (!first) return null;
+    const id = String(first['id']);
+    const data = await doc.getSignatureData(id);
+    if (!data) return null;
+    return verifySignature({
+      id,
+      signerName: typeof first['signerName'] === 'string' ? first['signerName'] : null,
+      subFilter: typeof first['subFilter'] === 'string' ? first['subFilter'] : null,
+      byteRange: Array.isArray(first['byteRange']) ? first['byteRange'] as number[] : [],
+      coversWholeDocument: first['coversWholeDocument'] === true,
+    }, data.data, data.pkcs7, session?.bytes?.byteLength ?? 0);
+  };
+  hooks['__formDataCodecs'] = {
+    xfdf: (values: Record<string, unknown>) => encodeXfdf(values, 'form.pdf'),
+    fdf: (values: Record<string, unknown>) => Array.from(encodeFdf(values)),
+    decodeXfdf: (text: string) => decodeXfdf(text),
+    decodeFdf: (bytes: number[]) => decodeFdf(Uint8Array.from(bytes)),
+  };
+  // Test-only delay before installing a rewritten document, used to prove that
+  // switching tabs during an async page operation cannot cross-contaminate sessions.
+  hooks['__setRewriteDelay'] = (ms: number) => { rewriteDelayMs = Math.max(0, ms); };
+  hooks['__armImageStamp'] = (bytes: number[], width: number, height: number) => {
+    pendingImageStamp = { bytes: Uint8Array.from(bytes), width, height };
+    tools.setTool('image-stamp');
+  };
+  hooks['__sessionState'] = () => ({
+    count: annotations.count,
+    dirty: annotations.dirty,
+    structureDirty: activeSession?.structureDirty ?? false,
+    path: activeSession?.path ?? null,
+    bytesLength: activeSession?.bytes?.byteLength ?? 0,
+    pageCount: activeSession?.pageCount ?? 0,
+  });
+  hooks['__annotStructure'] = async (bytes: Uint8Array | number[]) => {
+    const doc = await PdfDocument.parse(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
+    const pages = await doc.pages();
+    const result = [];
+    for (const page of pages) {
+      if (!page.annots) continue;
+      const list = await doc.array(page.annots);
+      const entries = [];
+      for (const entry of list?.value ?? []) {
+        if (entry.kind === 'ref') {
+          const target = await doc.getObject(entry.num);
+          entries.push({ num: entry.num, kind: target?.kind ?? 'missing' });
+        } else {
+          entries.push({ num: null, kind: entry.kind });
+        }
+      }
+      result.push({ page: result.length + 1, indirect: page.annots.kind === 'ref', entries });
+    }
+    return result;
+  };
 
   // ---- writing annotations into the PDF ----
   hooks['__writePdf'] = (pages?: number[]) => buildAnnotatedPdf(pages);
@@ -237,6 +364,7 @@ if (debugFlag === 'p5') {
     return found.map((item) => ({
       page: item.page,
       kind: item.kind,
+      pageEdit: item.pageEdit ?? null,
       color: item.color,
       rect: item.rect ?? null,
       rects: item.rects ?? null,
@@ -248,6 +376,11 @@ if (debugFlag === 'p5') {
       fontSize: item.fontSize ?? null,
       strokeWidth: item.strokeWidth ?? null,
       strokeDash: item.strokeDash ?? null,
+      image: item.image ? {
+        bytes: Array.from(item.image.bytes),
+        width: item.image.width,
+        height: item.image.height,
+      } : null,
     }));
   };
 
@@ -294,13 +427,37 @@ if (debugFlag === 'p5') {
       if (context) await pdfPage.render({ canvasContext: context, viewport, canvas } as never).promise;
       return { pages: opened.pageCount, annots: list.length, rendered: context ? 1 : 0 };
     } finally {
-      await opened.doc.destroy();
+      await opened.destroy();
     }
   };
 
   /** Rewrites the open document from a page plan; used by the verification suites. */
   /** Merges extra bytes into the open document; used by the verification suite. */
   hooks['__formFields'] = async () => { const b = activeSession?.bytes; return b ? readFormFields(new Uint8Array(b)) : []; };
+  hooks['__formState'] = () => ({
+    fields: activeFormLayer?.allFields.map((f) => ({ id: f.id, name: f.name, kind: f.kind, value: f.value, page: f.page, readOnly: f.readOnly })) ?? [],
+    dirty: activeFormLayer?.isDirty ?? false,
+    data: activeFormLayer?.exportData() ?? {},
+  });
+  hooks['__formSet'] = (id: string, value: string | boolean | string[]) => {
+    const field = activeFormLayer?.allFields.find((f) => f.id === id);
+    if (!field) return false;
+    // The control owns input events in real use; this seam exercises the same model path.
+    const input = document.querySelector<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(`[data-field-id="${CSS.escape(id)}"] .form-input, [data-field-id="${CSS.escape(id)}"] input`);
+    if (input instanceof HTMLInputElement && (input.type === 'checkbox' || input.type === 'radio') && typeof value === 'boolean') {
+      input.checked = value;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    } else if (input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement) {
+      input.value = String(value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    } else if (input instanceof HTMLSelectElement) {
+      input.value = String(value);
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    } else {
+      activeFormLayer?.setValue(id, value);
+    }
+    return true;
+  };
   hooks['__mergePdf'] = async (extra: Uint8Array, at: number) => {
     const source = activeSession?.bytes;
     if (!source) throw new Error('当前文档没有原始数据');
@@ -379,7 +536,7 @@ if (debugFlag === 'p5') {
       }
       return { hash: (hash >>> 0).toString(16), ink, width: canvas.width, height: canvas.height };
     } finally {
-      await opened.doc.destroy();
+      await opened.destroy();
     }
   };
 
@@ -415,7 +572,7 @@ if (debugFlag === 'p5') {
       }
       return { pageCount: opened.pageCount, pages };
     } finally {
-      await opened.doc.destroy();
+      await opened.destroy();
     }
   };
 
@@ -470,7 +627,7 @@ if (debugFlag === 'p5') {
       }
       return out;
     } finally {
-      await opened.doc.destroy();
+      await opened.destroy();
     }
   };
   hooks['__exportJson'] = () => exportAnnotationsJson();
@@ -578,6 +735,8 @@ function applyStrings(): void {
   ui.findInput.setAttribute('aria-label', findTitle);
   setLabelText(ui.findCaseLabel, i18n.t('findCase'));
   setLabelText(ui.findWordLabel, i18n.t('findWord'));
+  setLabelText(ui.findAnnotLabel, i18n.t('findAnnotations'));
+  setLabelText(ui.findOutlineLabel, i18n.t('findBookmarks'));
   ui.annotColor.title = i18n.t('annotColor');
   ui.strokeStyleLabel.textContent = i18n.t('strokeStyle');
   ui.strokeSolid.textContent = i18n.t('strokeSolid');
@@ -618,6 +777,18 @@ function toolCommandId(tool: ToolName): number {
       return CMD.AnnotMeasurePerimeter;
     case 'measure-area':
       return CMD.AnnotMeasureArea;
+    case 'polygon':
+      return CMD.AnnotPolygon;
+    case 'polyline':
+      return CMD.AnnotPolyline;
+    case 'cloud':
+      return CMD.AnnotCloud;
+    case 'measure-free-area':
+      return CMD.AnnotMeasureFreeArea;
+    case 'measure-free-perimeter':
+      return CMD.AnnotMeasureFreePerimeter;
+    case 'image-stamp':
+      return CMD.AnnotImageStamp;
     case 'highlight':
       return CMD.AnnotHighlight;
     case 'underline':
@@ -656,6 +827,8 @@ let currentPath: string | null = null;
 let currentName = '';
 let saveTimer = 0;
 let recentFiles: RecentEntry[] = [];
+/** Pages copied as a standalone PDF, kept in memory across tabs. */
+let pageClipboard: { bytes: Uint8Array; name: string; count: number } | null = null;
 
 function scheduleSave(state: ViewerState): void {
   const key = activeSession?.key ?? null;
@@ -665,6 +838,8 @@ function scheduleSave(state: ViewerState): void {
 }
 
 let annotations = new AnnotationStore();
+let activeFormLayer: FormLayer | null = null;
+const formLayers = new Map<string, FormLayer>();
 
 const annotationLayer = new AnnotationLayer({
   scroll: ui.scroll,
@@ -689,6 +864,7 @@ const annotationLayer = new AnnotationLayer({
     })();
   },
   currentStamp: () => currentStamp,
+  pendingImageStamp: () => pendingImageStamp,
   stampLabel: (stamp) => i18n.t(STAMP_LABEL_KEYS[stamp]),
   onStatus: (text, isError) => setStatus(text, isError ?? false),
   onChanged: () => {
@@ -700,6 +876,7 @@ const annotationLayer = new AnnotationLayer({
   // instead of leaving the user in a mode where the next click makes another one.
   onCreated: () => {
     if (tools.tool !== 'pointer') tools.setTool('pointer');
+    pendingImageStamp = null;
   },
   onSelectionChange: (id) => {
     ui.statusBar.classList.toggle('has-selection', id !== null);
@@ -736,6 +913,7 @@ const viewer = new Viewer(ui.pages, ui.scroll, {
     const arrays = viewer.textLayerArrays(pageNumber);
     if (arrays) findIndex.paint(pageNumber, arrays);
     annotationLayer.renderPage(pageNumber);
+    activeFormLayer?.refreshAll();
   },
 });
 
@@ -751,8 +929,23 @@ const annotPanel = new AnnotationPanel(ui.annotations, annotations, {
   onDelete: (id) => annotations.remove(id),
   emptyText: () => i18n.t('annotEmpty'),
   countText: (count) => `${count} ${i18n.t('annotCount')}`,
-  kindLabel: (kind) => i18n.resolveCommand(kindCommandId(kind))?.title ?? kind,
+  kindLabel: (kind, pageEdit) => i18n.resolveCommand(
+    pageEdit === 'cover' ? CMD.EditCover : pageEdit === 'text' ? CMD.EditText : pageEdit === 'image' ? CMD.EditImage : kindCommandId(kind),
+  )?.title ?? kind,
   replyLabel: () => i18n.t('annotReply'),
+  promptReply: () => showPromptDialog(i18n, {
+    title: i18n.t('annotReply'),
+    label: i18n.t('annotReply'),
+    confirm: i18n.t('pageOpsConfirm'),
+    cancel: i18n.t('printCancel'),
+  }),
+  onDeleteReply: (id, index) => {
+    const item = annotations.byId(id);
+    if (!item?.replies || index < 0 || index >= item.replies.length) return;
+    const replies = item.replies.filter((_, replyIndex) => replyIndex !== index);
+    annotations.update(id, { replies });
+    history.record(snapshotAnnotations());
+  },
   onReply: (id, text) => {
     const item = annotations.byId(id);
     if (!item) return;
@@ -799,12 +992,17 @@ const styles = new StyleStore();
 const history = new History<string>(JSON.stringify([]));
 
 function snapshotAnnotations(): string {
-  return JSON.stringify(annotations.all);
+  return JSON.stringify(annotations.all, (_key, value: unknown) => value instanceof Uint8Array ? Array.from(value) : value);
 }
 
 /** Replaces the annotation list from a snapshot, without marking it clean. */
 function restoreAnnotations(json: string): void {
-  annotations.load(JSON.parse(json) as Annotation[], false);
+  const parsed = JSON.parse(json) as Annotation[] | { annotations: Annotation[] };
+  const rawItems = Array.isArray(parsed) ? parsed : parsed.annotations;
+  const items = rawItems.map((item) => item.image
+    ? { ...item, image: { ...item.image, bytes: Uint8Array.from(item.image.bytes) } }
+    : item);
+  annotations.load(items, false);
   annotationLayer.refreshAll();
   annotPanel.render();
   renderTabs();
@@ -947,6 +1145,18 @@ function kindCommandId(kind: AnnotKind): number {
       return CMD.AnnotMeasurePerimeter;
     case 'measure-area':
       return CMD.AnnotMeasureArea;
+    case 'polygon':
+      return CMD.AnnotPolygon;
+    case 'polyline':
+      return CMD.AnnotPolyline;
+    case 'cloud':
+      return CMD.AnnotCloud;
+    case 'measure-free-area':
+      return CMD.AnnotMeasureFreeArea;
+    case 'measure-free-perimeter':
+      return CMD.AnnotMeasureFreePerimeter;
+    case 'image-stamp':
+      return CMD.AnnotImageStamp;
     case 'stamp':
       return CMD.AnnotStamp;
   }
@@ -969,6 +1179,7 @@ const tools = new ToolManager({
     setStatus(`${i18n.t('snapshotDone')}: ${name}`);
   },
   onToolChange: (tool) => {
+    annotationLayer.cancelPointDraft();
     updateToolButtons(tool);
     annotationLayer.setActiveColor(ui.annotColor.value);
     setStatus(hintFor(tool));
@@ -1323,6 +1534,7 @@ async function openSettings(): Promise<void> {
   appSettings.author = author;
   appSettings.highlightFields = result['highlightFields'] === true;
   annotationLayer.setFormFieldsVisible(appSettings.highlightFields);
+  activeFormLayer?.setVisible(appSettings.highlightFields);
   annotations.defaultAuthor = author || PRODUCT_AUTHOR;
 
   const language = String(result['language'] ?? i18n.languageId);
@@ -1478,6 +1690,59 @@ function renderMoreMenu(): void {
       ui.moreList.appendChild(row);
     }
   }
+
+  const menuOnly: Array<{ command: number; section: string }> = [
+    { command: CMD.CopyPages, section: 'sectionDocument' },
+    { command: CMD.PastePages, section: 'sectionDocument' },
+    { command: CMD.ExportPagesImage, section: 'sectionFile' },
+    { command: CMD.ExportImageOnlyCopy, section: 'sectionFile' },
+    { command: CMD.ExportText, section: 'sectionFile' },
+    { command: CMD.Bookmarks, section: 'sectionNav' },
+    { command: CMD.Attachments, section: 'sectionDocument' },
+    { command: CMD.Layers, section: 'sectionDocument' },
+    { command: CMD.DocProperties, section: 'sectionDocument' },
+    { command: CMD.Signatures, section: 'sectionDocument' },
+    { command: CMD.ExportFormData, section: 'sectionForms' },
+    { command: CMD.ExportFormDataFdf, section: 'sectionForms' },
+    { command: CMD.OcrDocument, section: 'sectionForms' },
+    { command: CMD.ImportFormData, section: 'sectionForms' },
+    { command: CMD.ResetForm, section: 'sectionForms' },
+    { command: CMD.EditCover, section: 'sectionPageEdit' },
+    { command: CMD.EditText, section: 'sectionPageEdit' },
+    { command: CMD.EditImage, section: 'sectionPageEdit' },
+    { command: CMD.EditDelete, section: 'sectionPageEdit' },
+    { command: CMD.CloseAllFiles, section: 'sectionFile' },
+  ];
+  const toolbarCommands = new Set(barEntries.map((entry) => entry.command));
+  const grouped = new Map<string, number[]>();
+  for (const item of menuOnly) {
+    // A command with a toolbar entry is already listed above, even when its
+    // button is currently hidden; adding it here would render it twice.
+    if (toolbarCommands.has(item.command)) continue;
+    const list = grouped.get(item.section) ?? [];
+    list.push(item.command);
+    grouped.set(item.section, list);
+  }
+  for (const [section, commands] of grouped) {
+    const heading = document.createElement('div');
+    heading.className = 'menu-section';
+    heading.textContent = i18n.t(section);
+    ui.moreList.appendChild(heading);
+    for (const command of commands) {
+      const resolved = i18n.resolveCommand(command);
+      if (!resolved) continue;
+      const row = document.createElement('div');
+      row.className = 'more-row menu-only-row';
+      const run = document.createElement('button');
+      run.type = 'button';
+      run.className = 'more-run';
+      run.textContent = resolved.title;
+      run.title = resolved.tooltip;
+      run.dataset['command'] = String(command);
+      row.appendChild(run);
+      ui.moreList.appendChild(row);
+    }
+  }
 }
 
 /** Anchors a popup under the button that opened it, kept inside the toolbar. */
@@ -1516,6 +1781,7 @@ async function runFind(move: 'none' | 'next' | 'prev' = 'none'): Promise<void> {
   const query = ui.findInput.value;
 
   if (query.length === 0) {
+    extraSearchHits = [];
     findIndex.clear();
     repaintAllHighlights();
     updateFindCount();
@@ -1533,6 +1799,7 @@ async function runFind(move: 'none' | 'next' | 'prev' = 'none'): Promise<void> {
   }
 
   findIndex.search({ query, caseSensitive: ui.findCase.checked, entireWord: ui.findWord.checked });
+  extraSearchHits = await searchExtraContent(query, ui.findCase.checked, ui.findWord.checked);
   // After the search, not before it: before, `matches` still holds the previous query's
   // hits and the list would redraw with results that no longer apply.
   searchResults.setSource(findIndex, query);
@@ -1540,8 +1807,14 @@ async function runFind(move: 'none' | 'next' | 'prev' = 'none'): Promise<void> {
   updateFindCount();
 
   const total = findIndex.matches.length;
-  if (total === 0) {
+  if (total === 0 && extraSearchHits.length === 0) {
     setStatus(`${i18n.t('findNone')}：${query}`);
+    return;
+  }
+  if (total === 0 && extraSearchHits.length > 0) {
+    const first = extraSearchHits[0];
+    if (first) viewer.gotoPage(first.page);
+    searchResults.render();
     return;
   }
   if (move === 'next') findIndex.next();
@@ -1553,6 +1826,48 @@ async function runFind(move: 'none' | 'next' | 'prev' = 'none'): Promise<void> {
   repaintAllHighlights();
   updateFindCount();
   setStatus(`${i18n.t('findCount')} ${findIndex.currentIndex + 1}/${total}`);
+}
+
+async function searchExtraContent(query: string, caseSensitive: boolean, entireWord: boolean): Promise<ExtraSearchHit[]> {
+  const hits: ExtraSearchHit[] = [];
+  const needle = caseSensitive ? query : query.toLowerCase();
+  const matches = (text: string): boolean => {
+    const hay = caseSensitive ? text : text.toLowerCase();
+    let from = 0;
+    for (;;) {
+      const at = hay.indexOf(needle, from);
+      if (at < 0) return false;
+      from = at + Math.max(1, needle.length);
+      if (entireWord) {
+        const before = hay[at - 1];
+        const after = hay[at + needle.length];
+        if ((before && /[\p{L}\p{N}_]/u.test(before)) || (after && /[\p{L}\p{N}_]/u.test(after))) continue;
+      }
+      return true;
+    }
+  };
+  if (ui.findAnnot.checked) {
+    for (const item of annotations.all) {
+      const replies = (item.replies ?? []).map((reply) => `${reply.author} ${reply.text}`).join(' ');
+      const text = [item.note, item.text, item.author, replies].filter(Boolean).join(' ');
+      if (text && matches(text)) {
+        hits.push({ id: `annot:${item.id}`, page: item.page, source: 'annotation', label: item.note || item.text || item.kind, detail: item.author });
+      }
+    }
+  }
+  if (ui.findOutline.checked && currentDoc) {
+    if (outlineSearchCache.length === 0) {
+      const flatten = (entries: OutlineEntry[]): Array<{ title: string; page: number | null }> =>
+        entries.flatMap((entry) => [{ title: entry.title, page: entry.page }, ...flatten(entry.children)]);
+      outlineSearchCache = flatten(await viewer.outline());
+    }
+    for (const [index, entry] of outlineSearchCache.entries()) {
+      if (entry.page !== null && matches(entry.title)) {
+        hits.push({ id: `outline:${index}`, page: entry.page, source: 'bookmark', label: entry.title, detail: '' });
+      }
+    }
+  }
+  return hits;
 }
 
 function scheduleFind(): void {
@@ -1642,12 +1957,26 @@ function deleteSavedSearch(id: string): void {
   setStatus(i18n.t('searchRemoved'));
 }
 
+let extraSearchHits: ExtraSearchHit[] = [];
+let outlineSearchCache: Array<{ title: string; page: number | null }> = [];
+let folderSearchGeneration = 0;
+let folderSearchCancelled = false;
+
 const searchResults = new SearchResults(ui.searchResults, {
   pageLabel: (page) => `${i18n.t('searchResults')} · ${page}`,
   idleText: () => i18n.t('searchIdle'),
   emptyText: () => i18n.t('searchEmpty'),
   summaryText: (matches, pages) =>
     i18n.t('searchSummary').replace('{a}', String(matches)).replace('{b}', String(pages)),
+  extraHits: () => extraSearchHits,
+  extraSummary: (count) => i18n.t('findExtraSummary').replace('{n}', String(count)),
+  onSelectExtra: (hit) => {
+    viewer.gotoPage(hit.page);
+    if (hit.source === 'annotation') annotationLayer.select(hit.id.startsWith('annot:') ? hit.id.slice(6) : hit.id);
+    searchResults.render();
+  },
+  stopLabel: () => i18n.t('folderStop'),
+  onStopSearch: () => { folderSearchCancelled = true; },
   onOpenExternal: (path, page) => void openSearchHit(path, page),
   onApplySaved: (id) => applySavedSearch(id),
   onDeleteSaved: (id) => deleteSavedSearch(id),
@@ -1733,16 +2062,35 @@ async function exportAnnotationsJson(): Promise<void> {
    * Annotations are grouped by page and handed to the incremental writer, which
    * appends objects to the original bytes rather than re-serialising the document.
    */
-  async function buildAnnotatedPdf(onlyPages?: number[]): Promise<Uint8Array> {
-    const source = activeSession?.bytes;
-    if (!source) throw new Error(i18n.t('pdfNoBytes'));
+  interface PreparedPdfWrite {
+    bytes: Uint8Array;
+    writtenByPage: Map<number, number[]>;
+    formSaved: boolean;
+  }
+
+  /**
+   * Builds a new PDF without mutating the session. Object mappings are committed
+   * only after the caller knows the bytes were accepted (normally after disk write).
+   */
+  async function prepareAnnotatedPdf(onlyPages?: number[], session = activeSession): Promise<PreparedPdfWrite> {
+    let source: Uint8Array | null = session?.bytes ? new Uint8Array(session.bytes) : null;
+    if (!source || !session) throw new Error(i18n.t('pdfNoBytes'));
+    const store = session.annotations;
+    const formLayer = formLayers.get(session.id);
+    const formSaved = !onlyPages && !!formLayer?.isDirty && !!session.opened;
+    if (formSaved && session?.opened) {
+      // pdf.js owns field appearance generation and AcroForm value serialization.
+      // Save first, then run the annotation writer over the updated xref.
+      source = await session.opened.doc.saveDocument();
+    }
     const allowed = onlyPages ? new Set(onlyPages) : null;
     const byPage = new Map<number, PdfAnnotationInput[]>();
-    for (const item of annotations.all) {
+    for (const item of store.all) {
       if (allowed && !allowed.has(item.page)) continue;
       const list = byPage.get(item.page - 1);
       const input: PdfAnnotationInput = {
         kind: item.kind,
+        pageEdit: item.pageEdit,
         color: item.color,
         rect: item.rect,
         rects: item.rects,
@@ -1751,6 +2099,7 @@ async function exportAnnotationsJson(): Promise<void> {
         fontSize: item.fontSize,
         strokeWidth: item.strokeWidth,
         strokeDash: item.strokeDash,
+        image: item.image,
         stampName: item.stampId ? STAMP_PDF_NAMES[item.stampId] : undefined,
         replies: (item.replies ?? []).map((reply) => ({ author: reply.author, text: reply.text })),
         author: item.author,
@@ -1758,10 +2107,9 @@ async function exportAnnotationsJson(): Promise<void> {
       if (list) list.push(input);
       else byPage.set(item.page - 1, [input]);
     }
-    const session = activeSession;
     // Pages whose annotations were all deleted still have to be rewritten, or the file
     // keeps the ones that are no longer in the store.
-    if (!allowed && session) {
+    if (!allowed) {
       for (const [page, objects] of session.sourceObjects) {
         if (objects.length === 0) continue;
         if (!byPage.has(page - 1)) byPage.set(page - 1, []);
@@ -1774,75 +2122,195 @@ async function exportAnnotationsJson(): Promise<void> {
       // claim to replace objects it is not rewriting.
       ...(allowed || !session ? {} : { replacedSources: session.sourceObjects.get(pageIndex + 1) ?? [] }),
     }));
-    const result = await writeAnnotations(new Uint8Array(source), updates);
-    // The file now holds these objects instead, so the next save replaces them.
-    if (!allowed && session) session.sourceObjects = result.writtenByPage;
-    return result.bytes;
+    let result = await writeAnnotations(new Uint8Array(source), updates);
+    if (session.attachmentsDirty) {
+      if (!session.attachments) throw new Error(i18n.t('attachmentLoadFailed'));
+      result = { ...result, bytes: await writeAttachments(result.bytes, { files: session.attachments }) };
+    }
+    if (session.metadataDirty) {
+      if (!session.metadata) throw new Error(i18n.t('metadataLoadFailed'));
+      result = { ...result, bytes: await writeMetadata(result.bytes, session.metadata) };
+    }
+    return { bytes: result.bytes, writtenByPage: result.writtenByPage, formSaved };
+  }
+
+  /** Backwards-compatible test/export helper that only returns the new bytes. */
+  async function buildAnnotatedPdf(onlyPages?: number[]): Promise<Uint8Array> {
+    return (await prepareAnnotatedPdf(onlyPages)).bytes;
+  }
+
+  async function commitPdfWrite(session: DocumentSession, prepared: PreparedPdfWrite, bytes: Uint8Array): Promise<void> {
+    session.bytes = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+    session.sourceObjects = prepared.writtenByPage;
+    session.annotationsLoaded = true;
+  }
+
+  function isDirty(session: DocumentSession | null = activeSession): boolean {
+    if (!session) return false;
+    const formDirty = formLayers.get(session.id)?.isDirty ?? false;
+    return session.annotations.dirty || session.structureDirty || formDirty || session.attachmentsDirty || session.metadataDirty;
+  }
+
+  /** Rebuilds replacement object numbers after a structural rewrite, without adding items. */
+  async function refreshSourceObjects(session: DocumentSession, bytes: Uint8Array): Promise<void> {
+    const found = await readAnnotations(bytes);
+    const byPage = new Map<number, number[]>();
+    for (const item of found) {
+      const objects = byPage.get(item.page) ?? [];
+      if (item.objectNumber !== undefined) objects.push(item.objectNumber);
+      for (const replyObject of item.replyObjects ?? []) objects.push(replyObject);
+      if (objects.length > 0) byPage.set(item.page, objects);
+    }
+    session.sourceObjects = byPage;
+    session.annotationsLoaded = true;
+  }
+
+  /** Flushes pending annotations into the baseline before a page-tree rewrite. */
+  async function flushAnnotationsForStructureChange(session: DocumentSession): Promise<void> {
+    if (!session.annotations.dirty && session.sourceObjects.size === 0) return;
+    const prepared = await prepareAnnotatedPdf(undefined, session);
+    await commitPdfWrite(session, prepared, prepared.bytes);
+    // Embedding edits is not a disk save. The following page-tree rewrite may fail,
+    // so remember that the cached bytes now differ from the file on disk.
+    session.annotations.markSaved();
+    session.structureDirty = true;
+    if (session === activeSession) history.reset(snapshotAnnotations());
   }
 
   /** Writes the annotations into the PDF and saves the result as a new file. */
   /** Debounces a second save landing while the first is still writing. A timestamp
    * cannot get stuck the way a flag can when an early return is added later. */
   let lastSaveAt = 0;
+  const saveQueues = new Map<string, Promise<boolean>>();
 
-  async function saveIntoPdf(): Promise<void> {
-    const now = Date.now();
-    if (now - lastSaveAt < 800) return;
-    lastSaveAt = now;
+  function saveIntoPdf(options: { closeAfter?: boolean; force?: boolean; saveAs?: boolean } = {}): Promise<boolean> {
     const session = activeSession;
-    if (!session?.bytes) { setStatus(i18n.t('pdfNoBytes'), true); return; }
-    if (annotations.count === 0) { setStatus(i18n.t('annotEmpty'), true); return; }
+    if (!session) return Promise.resolve(false);
+    const previous = saveQueues.get(session.id) ?? Promise.resolve(true);
+    const task = previous.catch(() => false).then(() => saveActiveSessionPdf(session, options));
+    saveQueues.set(session.id, task);
+    void task.finally(() => {
+      if (saveQueues.get(session.id) === task) saveQueues.delete(session.id);
+    });
+    return task;
+  }
+
+  async function saveActiveSessionPdf(
+    session: DocumentSession,
+    options: { closeAfter?: boolean; force?: boolean; saveAs?: boolean } = {},
+  ): Promise<boolean> {
+    const now = Date.now();
+    if (!options.force && now - lastSaveAt < 800) return false;
+    lastSaveAt = now;
+    if (!session.bytes) { setStatus(i18n.t('pdfNoBytes'), true); return false; }
+    if (!isDirty(session) && session.path && !options.saveAs) {
+      if (options.closeAfter) desktop?.confirmClose();
+      return true;
+    }
     setStatus(i18n.t('savingPdf'));
-    let bytes: Uint8Array;
+    let signatureWarning = false;
+    if (session.opened) {
+      const signatures = await session.opened.doc.getSignatures().catch(() => null);
+      signatureWarning = !!signatures && signatures.length > 0;
+      if (signatureWarning) setStatus(i18n.t('signatureSaveWarning'));
+    }
+    let prepared: PreparedPdfWrite;
     try {
-      bytes = await buildAnnotatedPdf();
+      // A structural rewrite already contains the annotation model. If there is no
+      // annotation work, the writer returns the same bytes and an empty map.
+      prepared = await prepareAnnotatedPdf(undefined, session);
     } catch (error) {
       const message = String((error as Error)?.message ?? error);
+      if (message.includes('加密')) {
+        // Direct incremental writing would preserve /Encrypt. Offer a genuinely
+        // rebuilt image-only PDF instead; never call that a lossless decrypt.
+        setStatus(i18n.t('encryptedReadOnly'), true);
+        if (await showConfirmDialog(i18n, {
+          title: i18n.t('imageOnlyCopyTitle'),
+          message: i18n.t('imageOnlyCopyAsk'),
+          confirm: i18n.resolveCommand(CMD.ExportImageOnlyCopy)?.short ?? i18n.t('imageOnlyCopyTitle'),
+          cancel: i18n.t('printCancel'),
+        })) {
+          await exportImageOnlyCopy(true, session);
+        }
+        return false;
+      }
       setStatus(`${i18n.t('pdfSaveFailed')}: ${message}`, true);
-      return;
+      return false;
     }
+    const bytes = prepared.bytes;
     const stem = (session.name || 'document').replace(/\.pdf$/i, '');
     const bridge = desktop;
 
-    /** The document now *is* the written file, so mark it saved and stop there. */
-    const adopt = (path: string): void => {
-      session.bytes = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-      session.path = path;
-      annotations.markSaved();
-      void refreshTitle();
-      setStatus(`${i18n.t('savedTo')} ${path.split(/[\\/]/).pop()}`);
+    const adopt = async (path: string | null): Promise<void> => {
+      await commitPdfWrite(session, prepared, bytes);
+      if (path) session.path = path;
+      session.structureDirty = false;
+      session.attachmentsDirty = false;
+      session.metadataDirty = false;
+      // The cached bytes now describe the saved set; pdf.js may still hold the old
+      // catalog until a reload, so keep the cached set as the dialog source.
+      session.attachments = session.attachments?.map((file) => ({ ...file, bytes: file.bytes.slice() })) ?? [];
+      session.annotations.markSaved();
+      formLayers.get(session.id)?.markSaved();
+      if (session === activeSession) history.reset(snapshotAnnotations());
+      if (prepared.formSaved) {
+        if (session === activeSession) {
+          // Recreate pdf.js proxies after a full form save so the next incremental
+          // annotation write starts from the new xref rather than stale storage.
+          await replaceDocumentBytes(bytes, { structureDirty: false, reloadForms: true, session });
+        } else {
+          session.formsStale = true;
+          // Rebuild object numbers immediately: a close/save-all can run before the
+          // tab is activated and still needs valid replacement targets.
+          await refreshSourceObjects(session, bytes);
+        }
+      }
+      if (session === activeSession) await refreshTitle();
+      renderTabs();
+      if (path) void rememberRecent(path, session.name);
+      const savedMessage = `${i18n.t('savedTo')} ${path?.split(/[\\/]/).pop() ?? stem}`;
+      setStatus(signatureWarning ? `${savedMessage} · ${i18n.t('signatureSaveWarning')}` : savedMessage);
+      if (options.closeAfter) bridge?.confirmClose();
     };
 
-    // Saving over the file that was opened is what Ctrl+S means everywhere else, so
-    // there is no dialog unless the write is actually refused.
-    if (bridge && session.path) {
+    if (bridge && session.path && !options.saveAs) {
       const result = await bridge.writeFile(session.path, bytes);
       if (result.ok) {
-        adopt(session.path);
-          return;
+        await adopt(session.path);
+        return true;
       }
       setStatus(i18n.t('saveReadOnly'), true);
     }
 
-    // No path to write to, or the file refused: ask where to put the copy.
     if (bridge) {
       const target = await bridge.saveFileDialog({
         title: i18n.resolveCommand(CMD.SaveIntoPdf)?.title ?? 'Save',
         defaultPath: `${stem}.pdf`,
         filters: [{ name: 'PDF', extensions: ['pdf'] }],
       });
-      if (!target) return;
+      if (!target) return false;
       const result = await bridge.writeFile(target, bytes);
       if (!result.ok) {
         setStatus(`${i18n.t('pdfSaveFailed')}: ${result.error ?? target}`, true);
-        return;
+        return false;
       }
-      adopt(target);
-      return;
+      await adopt(target);
+      return true;
     }
 
     downloadBlob(new Blob([bytes as BlobPart], { type: 'application/pdf' }), `${stem}.pdf`);
-    setStatus(`${i18n.t('pdfSaved')}: ${stem}.pdf`);
+    await commitPdfWrite(session, prepared, bytes);
+    session.structureDirty = false;
+    session.attachmentsDirty = false;
+    session.metadataDirty = false;
+    session.attachments = session.attachments?.map((file) => ({ ...file, bytes: file.bytes.slice() })) ?? [];
+    session.annotations.markSaved();
+    formLayers.get(session.id)?.markSaved();
+    if (session === activeSession) history.reset(snapshotAnnotations());
+    const savedMessage = `${i18n.t('pdfSaved')}: ${stem}.pdf`;
+    setStatus(signatureWarning ? `${savedMessage} · ${i18n.t('signatureSaveWarning')}` : savedMessage);
+    return true;
   }
 
 /**
@@ -1852,20 +2320,21 @@ async function exportAnnotationsJson(): Promise<void> {
    * consulted: the PDF is now the source of truth for this document.
    */
   async function importAnnotationsFromPdf(): Promise<boolean> {
-    const source = activeSession?.bytes;
-    if (!source) return false;
+    const session = activeSession;
+    const source = session?.bytes;
+    if (!session || !source) return false;
     let found;
     try {
       found = await readAnnotations(new Uint8Array(source));
     } catch {
       return false;
     }
-    if (found.length === 0) return false;
 
-    // Replaced wholesale: this is the set that a save must remove before writing the
-    // current annotations, so it has to describe the file as it is now.
-    const session = activeSession;
-    if (session) session.sourceObjects = new Map();
+    // Replace the model exactly once. Re-entering this function on every tab switch
+    // used to append another copy of every annotation.
+    session.sourceObjects = new Map();
+    annotations.load([], false);
+    const importedItems: Annotation[] = [];
 
     for (const item of found) {
       // Built field by field: `exactOptionalPropertyTypes` distinguishes an absent key
@@ -1878,6 +2347,7 @@ async function exportAnnotationsJson(): Promise<void> {
         author: item.author ?? '',
         replies: item.replies,
       };
+      if (item.pageEdit) input.pageEdit = item.pageEdit;
       if (item.rect) input.rect = item.rect;
       if (item.rects) input.rects = item.rects;
       if (item.strokes) input.strokes = item.strokes;
@@ -1885,21 +2355,22 @@ async function exportAnnotationsJson(): Promise<void> {
       if (item.fontSize !== undefined) input.fontSize = item.fontSize;
       if (item.strokeWidth !== undefined) input.strokeWidth = item.strokeWidth;
       if (item.strokeDash !== undefined) input.strokeDash = item.strokeDash;
-      annotations.add(input);
-      if (session) {
-        const objects = session.sourceObjects.get(item.page) ?? [];
-        if (item.objectNumber !== undefined) objects.push(item.objectNumber);
-        for (const replyObject of item.replyObjects ?? []) objects.push(replyObject);
-        if (objects.length > 0) session.sourceObjects.set(item.page, objects);
-      }
+      if (item.image) input.image = item.image;
+      const added = annotations.add(input);
+      importedItems.push(added);
+      const objects = session.sourceObjects.get(item.page) ?? [];
+      if (item.objectNumber !== undefined) objects.push(item.objectNumber);
+      for (const replyObject of item.replyObjects ?? []) objects.push(replyObject);
+      if (objects.length > 0) session.sourceObjects.set(item.page, objects);
     }
-    // Imported annotations are the document's existing state, not unsaved edits.
-    annotations.load([...annotations.all], true);
+    // `add()` marks the store dirty; the file state is the clean baseline.
+    annotations.load(importedItems, true);
+    session.annotationsLoaded = true;
     history.reset(snapshotAnnotations());
     annotationLayer.refreshAll();
     annotPanel.render();
     void refreshTitle();
-    return true;
+    return found.length > 0;
   }
 
 /**
@@ -1908,18 +2379,42 @@ async function exportAnnotationsJson(): Promise<void> {
  * The tab, its path and its annotations belong to the reader, not to the bytes, so the
  * document is replaced underneath rather than opened as a second tab.
  */
-async function replaceDocumentBytes(bytes: Uint8Array): Promise<void> {
-  const session = activeSession;
+async function replaceDocumentBytes(
+  bytes: Uint8Array,
+  options: { structureDirty?: boolean; reloadForms?: boolean; session?: DocumentSession } = {},
+): Promise<void> {
+  const session = options.session ?? activeSession;
   if (!session) return;
   const kept = bytes.slice();
   const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
   const opened = await openFromArrayBuffer(buffer, session.name);
+  if (!sessions.includes(session)) {
+    // The tab was closed while its rewrite was in flight. Do not resurrect its
+    // pdf.js document or install bytes into a different session.
+    await opened.destroy();
+    return;
+  }
+  const previous = session.opened;
   session.opened = opened;
   session.bytes = kept.buffer as ArrayBuffer;
   session.key = documentKey(opened.doc.fingerprints, opened.pageCount);
-  // Keep the reader where they were, clamped to the new extent.
-  session.snapshot = { ...viewer.getState(), page: Math.min(viewer.page, opened.pageCount) };
-  await activateSession(session);
+  session.structureDirty = options.structureDirty ?? true;
+  // Attachment content belongs to the replaced pdf.js proxy. Keep a dirty desired
+  // set, but otherwise force a fresh lazy load from the rewritten file.
+  if (!session.attachmentsDirty) session.attachments = null;
+  const isActiveNow = session === activeSession;
+  if (isActiveNow) {
+    // Keep the reader where they were, clamped to the new extent. Re-check after
+    // the await: the user may have switched to this tab while the rewrite ran.
+    session.snapshot = { ...viewer.getState(), page: Math.min(viewer.page, opened.pageCount) };
+    await activateSession(session);
+    await previous?.destroy().catch(() => undefined);
+  } else {
+    session.formsStale = options.reloadForms !== false;
+    await previous?.destroy().catch(() => undefined);
+  }
+  await refreshSourceObjects(session, kept);
+  if (isActiveNow && options.reloadForms !== false) await refreshFormFields();
 }
 
 /**
@@ -1928,12 +2423,13 @@ async function replaceDocumentBytes(bytes: Uint8Array): Promise<void> {
  * Pages carry their annotations, so an annotation on a deleted page has nowhere to go
  * and is dropped. Anything else would leave marks floating over unrelated content.
  */
-function remapAnnotations(sourceToTarget: Map<number, number>): number {
-  if (annotations.count === 0) return 0;
+function remapAnnotations(sourceToTarget: Map<number, number>, session = activeSession): number {
+  const store = session?.annotations;
+  if (!store || store.count === 0) return 0;
   const kept: Annotation[] = [];
   let dropped = 0;
   let moved = false;
-  for (const item of annotations.all) {
+  for (const item of store.all) {
     const target = sourceToTarget.get(item.page);
     if (target === undefined) {
       dropped++;
@@ -1948,7 +2444,7 @@ function remapAnnotations(sourceToTarget: Map<number, number>): number {
   }
   // Reload when pages moved as well as when some were dropped: an annotation whose page
   // number changed has to be written back, or it stays behind on the wrong page.
-  if (dropped > 0 || moved) annotations.load(kept, false);
+  if (dropped > 0 || moved) store.load(kept, false);
   return dropped;
 }
 
@@ -2014,6 +2510,9 @@ async function runPageOperation(operation: PageOperation): Promise<void> {
   setStatus(i18n.t('loading'));
   let result;
   try {
+    // Page-tree rewriting starts from `session.bytes`; embed pending markup first
+    // or the operation would silently drop edits made since the last save.
+    await flushAnnotationsForStructureChange(session);
     result = await rewritePdf(new Uint8Array(session.bytes), plan);
   } catch (error) {
     setStatus(`${i18n.t('pageOpsFailed')}: ${String((error as Error)?.message ?? error)}`, true);
@@ -2034,10 +2533,11 @@ async function runPageOperation(operation: PageOperation): Promise<void> {
     const sourcePage = entry.sourceIndex + 1;
     if (!sourceToTarget.has(sourcePage)) sourceToTarget.set(sourcePage, index + 1);
   });
-  const dropped = remapAnnotations(sourceToTarget);
+  const dropped = remapAnnotations(sourceToTarget, session);
 
-  await replaceDocumentBytes(result.bytes);
-  setStatus(dropped > 0 ? `${i18n.t('pageOpsDone')}（${dropped} 条批注随页面删除）` : i18n.t('pageOpsDone'));
+  await testRewriteDelay();
+  await replaceDocumentBytes(result.bytes, { session });
+  if (session === activeSession) setStatus(dropped > 0 ? `${i18n.t('pageOpsDone')}（${dropped} 条批注随页面删除）` : i18n.t('pageOpsDone'));
 }
 
 /** Creates a document of blank pages and opens it. */
@@ -2056,6 +2556,7 @@ async function newBlankDocument(): Promise<void> {
   }
   const bytes = createBlankPdf(count);
   await openDocument(bytes.buffer as ArrayBuffer, i18n.t('untitled'), null);
+  if (activeSession) activeSession.structureDirty = true;
   setStatus(`${i18n.t('newDocDone')}：${count} 页`);
 }
 
@@ -2112,9 +2613,71 @@ async function newFromImage(): Promise<void> {
     bitmap.close();
     const stem = file.name.replace(/\.[^.]+$/, '') || 'image';
     await openDocument(pdf.buffer as ArrayBuffer, `${stem}.pdf`, null);
+    if (activeSession) activeSession.structureDirty = true;
     setStatus(i18n.t('imageDone'));
   } catch (error) {
     setStatus(`${i18n.t('imageFailed')}: ${String((error as Error)?.message ?? error)}`, true);
+  }
+}
+
+async function copyPages(): Promise<void> {
+  const session = activeSession;
+  if (!session?.bytes || !viewer.hasDocument) return;
+  const value = await showInputDialog(i18n, {
+    title: i18n.resolveCommand(CMD.CopyPages)?.title ?? '复制页面',
+    label: i18n.t('reorderHint'),
+    initial: String(viewer.page),
+    confirm: i18n.t('pageOpsConfirm'),
+    cancel: i18n.t('printCancel'),
+  });
+  if (value === null) return;
+  const selected = parsePageRange(value, viewer.pageCount);
+  if (selected.length === 0) {
+    setStatus(i18n.t('pageOpsNoPages'), true);
+    return;
+  }
+  try {
+    const prepared = await prepareAnnotatedPdf(undefined, session);
+    const result = await rewritePdf(
+      prepared.bytes,
+      selected.map((page) => ({ sourceIndex: page - 1 })),
+    );
+    pageClipboard = { bytes: result.bytes, name: session.name, count: result.pageCount };
+    setStatus(`${i18n.resolveCommand(CMD.CopyPages)?.title ?? '复制页面'}: ${result.pageCount}`);
+  } catch (error) {
+    setStatus(`${i18n.t('pageOpsFailed')}: ${String((error as Error)?.message ?? error)}`, true);
+  }
+}
+
+async function pastePages(): Promise<void> {
+  const session = activeSession;
+  if (!session?.bytes || !viewer.hasDocument || !pageClipboard) {
+    setStatus(i18n.t('pageClipboardEmpty'), true);
+    return;
+  }
+  const value = await showInputDialog(i18n, {
+    title: i18n.resolveCommand(CMD.PastePages)?.title ?? '粘贴页面',
+    label: i18n.t('mergeAt').replace('{n}', String(viewer.pageCount + 1)),
+    initial: String(viewer.page + 1),
+    numeric: true,
+    confirm: i18n.t('pageOpsConfirm'),
+    cancel: i18n.t('printCancel'),
+  });
+  if (value === null) return;
+  const total = viewer.pageCount;
+  const at = Math.max(1, Math.min(total + 1, Number.parseInt(value, 10) || viewer.page + 1));
+  try {
+    await flushAnnotationsForStructureChange(session);
+    const result = await mergePdf(new Uint8Array(session.bytes), pageClipboard.bytes, at);
+    const sourceToTarget = new Map<number, number>();
+    for (let page = 1; page <= total; page++) {
+      sourceToTarget.set(page, page < at ? page : page + result.inserted);
+    }
+    remapAnnotations(sourceToTarget, session);
+    await replaceDocumentBytes(result.bytes, { session });
+    if (session === activeSession) setStatus(`${i18n.resolveCommand(CMD.PastePages)?.title ?? '粘贴页面'}: ${result.inserted}`);
+  } catch (error) {
+    setStatus(`${i18n.t('mergeFailed')}: ${String((error as Error)?.message ?? error)}`, true);
   }
 }
 
@@ -2138,6 +2701,7 @@ async function reorderPages(): Promise<void> {
   setStatus(i18n.t('loading'));
   let result;
   try {
+    await flushAnnotationsForStructureChange(session);
     result = await rewritePdf(new Uint8Array(session.bytes), order.map((page) => ({ sourceIndex: page - 1 })));
   } catch (error) {
     setStatus(`${i18n.t('pageOpsFailed')}: ${String((error as Error)?.message ?? error)}`, true);
@@ -2147,32 +2711,56 @@ async function reorderPages(): Promise<void> {
   order.forEach((page, index) => {
     if (!sourceToTarget.has(page)) sourceToTarget.set(page, index + 1);
   });
-  const dropped = remapAnnotations(sourceToTarget);
-  await replaceDocumentBytes(result.bytes);
-  setStatus(dropped > 0 ? `${i18n.t('reorderDone')}（${dropped} 条批注随页面删除）` : i18n.t('reorderDone'));
+  const dropped = remapAnnotations(sourceToTarget, session);
+  await replaceDocumentBytes(result.bytes, { session });
+  if (session === activeSession) setStatus(dropped > 0 ? `${i18n.t('reorderDone')}（${dropped} 条批注随页面删除）` : i18n.t('reorderDone'));
 }
 
-/**
- * Reads the open document's form fields so they can be tinted.
- *
- * Highlighting is about seeing where a form asks for input, not about filling it: this
- * reader has no form support, and a field it cannot fill is still a field worth showing.
- */
+/** Loads interactive widgets and the legacy non-interactive field tint. */
 async function refreshFormFields(): Promise<void> {
-  const bytes = activeSession?.bytes;
-  if (!bytes) {
+  const session = activeSession;
+  const generation = activationGeneration;
+  const bytes = session?.bytes;
+  if (!session || !bytes || !session.opened) {
+    activeFormLayer?.clear();
+    activeFormLayer = null;
     annotationLayer.setFormFields([], false);
     return;
   }
   try {
     const fields = await readFormFields(new Uint8Array(bytes));
+    if (session !== activeSession || generation !== activationGeneration) return;
     annotationLayer.setFormFields(fields, appSettings.highlightFields);
-    // The pages may not be laid out yet when the fields arrive; one frame later they are,
-    // and the overlay can place them.
-    requestAnimationFrame(() => annotationLayer.refreshAll());
+    let layer = formLayers.get(session.id);
+    if (!layer) {
+      layer = new FormLayer(ui.scroll, (page) => viewer.pageGeometry(page), () => {
+        void refreshTitle();
+        renderTabs();
+      });
+      formLayers.set(session.id, layer);
+    }
+    const geometry = new Map<string, { x: number; y: number; w: number; h: number }>();
+    const pageForId = new Map<string, number>();
+    for (const field of fields) {
+      if (field.objectNumber !== undefined) {
+        geometry.set(String(field.objectNumber), field.rect);
+        pageForId.set(String(field.objectNumber), field.page);
+      }
+    }
+    await layer.load(session.opened.doc, geometry, pageForId);
+    if (session !== activeSession || generation !== activationGeneration) return;
+    layer.setVisible(appSettings.highlightFields);
+    layer.setEnabled(true);
+    activeFormLayer = layer;
+    requestAnimationFrame(() => {
+      annotationLayer.refreshAll();
+      layer?.refreshAll();
+    });
   } catch {
+    if (session !== activeSession || generation !== activationGeneration) return;
     // A document whose annotations will not parse simply has no fields to show.
     annotationLayer.setFormFields([], false);
+    activeFormLayer?.clear();
   }
 }
 
@@ -2321,6 +2909,28 @@ async function showProperties(): Promise<void> {
   add(PROPS_ITEM.Producer, typeof info['Producer'] === 'string' ? info['Producer'] : '–');
   add(PROPS_ITEM.Annotations, `${annotations.count} (${annotations.dirty ? '·' : ''})`);
 
+  const session = activeSession;
+  if (session) {
+    try {
+      session.metadata ??= await readMetadata(new Uint8Array(session.bytes ?? new ArrayBuffer(0)));
+      const metadata = session.metadata;
+      rows.push(showMetadataEditor(i18n, {
+        values: metadata,
+        onSave: async (values) => {
+          if (session !== activeSession) return;
+          session.metadata = { ...values };
+          session.metadataDirty = true;
+          renderTabs();
+          void refreshTitle();
+          setStatus(i18n.t('metadataApplied'));
+        },
+      }));
+    } catch (error) {
+      // Properties remain readable when the lightweight parser cannot inspect /Info.
+      console.warn('metadata read failed', error);
+    }
+  }
+
   await showPackDialog(i18n, DIALOG.DocProperties, { extra: rows });
 }
 
@@ -2400,29 +3010,40 @@ function buildMenuDescriptor(): MenuDescriptor {
           // Ctrl+S is the primary save: annotations belong in the PDF now. The sidecar
           // stays available, on a chord of its own.
           command(CMD.SaveIntoPdf, 'CmdOrCtrl+S'),
+          command(CMD.SaveAs),
           { type: 'separator' },
           command(CMD.NewBlankDocument),
           command(CMD.NewFromImage),
           { type: 'separator' },
-          command(CMD.ReorderPages),
-          command(CMD.DeletePages),
-          command(CMD.RotatePages),
-          command(CMD.InsertBlankPage),
-          command(CMD.ExtractPages),
-          command(CMD.MergeDocument),
-          command(CMD.SaveSearch),
-          command(CMD.SearchFolder),
-          command(CMD.SummaryAnnotations),
-          command(CMD.FlattenAnnotations),
-          command(CMD.CropPages),
+          command(CMD.ExportPagesImage),
+          command(CMD.ExportImageOnlyCopy),
+          command(CMD.ExportText),
+          { type: 'separator' },
           command(CMD.Print, 'CmdOrCtrl+P'),
-          command(CMD.Undo, 'CmdOrCtrl+Z'),
-          command(CMD.Redo, 'CmdOrCtrl+Shift+Z'),
-          command(CMD.SaveAnnotations, 'CmdOrCtrl+Shift+S'),
-          command(CMD.ExportAnnotations),
+          { type: 'separator' },
+          command(CMD.CloseAllFiles),
           { type: 'separator' },
           command(CMD.CloseFile, 'CmdOrCtrl+W'),
           command(CMD.Exit, 'CmdOrCtrl+Q'),
+        ],
+      },
+      {
+        label: i18n.t('menuEdit'),
+        items: [
+          command(CMD.Undo, 'CmdOrCtrl+Z'),
+          command(CMD.Redo, 'CmdOrCtrl+Shift+Z'),
+          { type: 'separator' },
+          command(CMD.Find, 'CmdOrCtrl+F'),
+          command(CMD.FindNext, 'F3'),
+          command(CMD.FindPrev, 'Shift+F3'),
+          { type: 'separator' },
+          command(CMD.AnnotDelete),
+          command(CMD.AnnotClearPage),
+          { type: 'separator' },
+          command(CMD.SaveAnnotations, 'CmdOrCtrl+Shift+S'),
+          command(CMD.ExportAnnotations),
+          command(CMD.SaveSearch),
+          command(CMD.SearchFolder),
         ],
       },
       {
@@ -2450,18 +3071,21 @@ command(CMD.GoToPage, 'CmdOrCtrl+G'),
         ],
       },
       {
-        label: i18n.t('menuTools'),
+        label: i18n.t('menuPage'),
         items: [
-          command(CMD.Find, 'CmdOrCtrl+F'),
-          command(CMD.Sidebar, 'CmdOrCtrl+B'),
-          command(CMD.AnnotPanel),
+          command(CMD.ReorderPages),
+          command(CMD.CopyPages),
+          command(CMD.PastePages),
           { type: 'separator' },
-          command(CMD.ToolHand, 'CmdOrCtrl+1'),
-          command(CMD.ToolSelect, 'CmdOrCtrl+2'),
-          command(CMD.ToolZoom, 'CmdOrCtrl+3'),
-          command(CMD.ToolSnapshot, 'CmdOrCtrl+4'),
+          command(CMD.DeletePages),
+          command(CMD.RotatePages),
+          command(CMD.InsertBlankPage),
+          command(CMD.ExtractPages),
+          command(CMD.CropPages),
+          command(CMD.MergeDocument),
           { type: 'separator' },
-          command(CMD.DocProperties),
+          command(CMD.FlattenAnnotations),
+          command(CMD.SummaryAnnotations),
         ],
       },
       {
@@ -2477,9 +3101,56 @@ command(CMD.GoToPage, 'CmdOrCtrl+G'),
           command(CMD.StampPick),
           command(CMD.AnnotNote),
           command(CMD.AnnotRect),
+          command(CMD.AnnotPolygon),
+          command(CMD.AnnotPolyline),
+          command(CMD.AnnotCloud),
+          command(CMD.AnnotImageStamp),
+          command(CMD.AnnotMeasureFreeArea),
+          command(CMD.AnnotMeasureFreePerimeter),
+          { type: 'separator' },
+          command(CMD.EditCover),
+          command(CMD.EditText),
+          command(CMD.EditImage),
+          command(CMD.EditDelete),
           { type: 'separator' },
           command(CMD.AnnotDelete),
           command(CMD.AnnotClearPage),
+        ],
+      },
+      {
+        label: i18n.t('menuTools'),
+        items: [
+          command(CMD.Find, 'CmdOrCtrl+F'),
+          command(CMD.Sidebar, 'CmdOrCtrl+B'),
+          command(CMD.AnnotPanel),
+          { type: 'separator' },
+          command(CMD.ToolHand, 'CmdOrCtrl+1'),
+          command(CMD.ToolSelect, 'CmdOrCtrl+2'),
+          command(CMD.ToolZoom, 'CmdOrCtrl+3'),
+          command(CMD.ToolSnapshot, 'CmdOrCtrl+4'),
+          { type: 'separator' },
+          command(CMD.DocProperties),
+        ],
+      },
+      {
+        label: i18n.t('menuFormsRecognition'),
+        items: [
+          command(CMD.ExportFormData),
+          command(CMD.ExportFormDataFdf),
+          command(CMD.ImportFormData),
+          command(CMD.ResetForm),
+          { type: 'separator' },
+          command(CMD.OcrDocument),
+          command(CMD.Signatures),
+        ],
+      },
+      {
+        label: i18n.t('menuDocument'),
+        items: [
+          command(CMD.DocProperties),
+          command(CMD.Bookmarks),
+          command(CMD.Attachments),
+          command(CMD.Layers),
         ],
       },
       {
@@ -2504,18 +3175,20 @@ function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
 
 async function refreshTitle(): Promise<void> {
   const base = currentName || 'PDF Reader';
-  const suffix = annotations.dirty ? ' *' : '';
+  const suffix = isDirty() ? ' *' : '';
   ui.title.textContent = `${base}${suffix}`;
   ui.title.title = base;
   if (activeSession && activeSession.name !== base) activeSession.name = base;
   renderTabs();
-  await setWindowTitle(`${base} — ${PRODUCT_NAME}`, annotations.dirty);
+  await setWindowTitle(`${base} — ${PRODUCT_NAME}`, isDirty());
 }
 
 // ------------------------------------------------------------------ sessions
 
 const sessions: DocumentSession[] = [];
 let activeSession: DocumentSession | null = null;
+/** Increments on every tab activation; stale async loads may not touch the viewer. */
+let activationGeneration = 0;
 
 const tabBar = new TabBar(ui.tabBar, {
   onActivate: (id) => {
@@ -2532,7 +3205,8 @@ function renderTabs(): void {
     sessions.map((session) => ({
       id: session.id,
       title: session.title,
-      dirty: session.annotations.dirty,
+      dirty: session.annotations.dirty || session.structureDirty || session.attachmentsDirty || session.metadataDirty
+        || (formLayers.get(session.id)?.isDirty ?? false),
       active: session === activeSession,
       hint: session.path ?? session.title,
         closeLabel: i18n.t('tabClose'),
@@ -2552,18 +3226,43 @@ function bindSession(session: DocumentSession): void {
   currentName = session.name;
   annotationLayer.setStore(session.annotations);
   annotPanel.setStore(session.annotations);
+  for (const [id, layer] of formLayers) layer.setVisible(id === session.id && appSettings.highlightFields);
+  activeFormLayer = formLayers.get(session.id) ?? null;
   ui.pages.classList.toggle('annotations-hidden', session.annotationsHidden);
 }
 
 /** Switches to a session, saving the outgoing one's reading position first. */
 async function activateSession(session: DocumentSession): Promise<void> {
+  const generation = ++activationGeneration;
+  const isCurrent = (): boolean => generation === activationGeneration && activeSession === session;
   const outgoing = activeSession;
   if (outgoing && outgoing !== session && viewer.hasDocument) {
     outgoing.snapshot = viewer.getState();
   }
   bindSession(session);
 
+  if (session.formsStale && session.bytes) {
+    session.formsStale = false;
+    // pdf.js transfers/detaches the buffer it loads. Copy before handing it over;
+    // `new Uint8Array(session.bytes)` would only alias the session's saved bytes.
+    const bytes = new Uint8Array(session.bytes.slice(0));
+    const opened = await openFromArrayBuffer(bytes.buffer as ArrayBuffer, session.name);
+    if (!isCurrent()) {
+      await opened.destroy();
+      return;
+    }
+    const previous = session.opened;
+    session.opened = opened;
+    await previous?.destroy().catch(() => undefined);
+    session.key = documentKey(opened.doc.fingerprints, opened.pageCount);
+    await refreshSourceObjects(session, new Uint8Array(session.bytes));
+    await refreshFormFields();
+  }
+
+  if (!isCurrent()) return;
   userUnitCache.clear();
+  outlineSearchCache = [];
+  extraSearchHits = [];
   ui.outline.replaceChildren();
   ui.pages.replaceChildren();
   closeFindBar();
@@ -2582,6 +3281,21 @@ async function activateSession(session: DocumentSession): Promise<void> {
   setStatus(i18n.t('loading'));
   const saved = session.snapshot ?? loadProgress(session.key ?? '');
   await viewer.load(session.opened.doc, saved);
+  if (!isCurrent()) return;
+  const layerPreferences = loadLayerVisibility(session.key ?? '');
+  if (layerPreferences.length > 0) {
+    const groups = await viewer.layerGroups();
+    for (const preference of layerPreferences) {
+      const match = groups.find((group) => group.id === preference.id)
+        ?? (groups.filter((group) => group.name === preference.name).length === 1
+          ? groups.find((group) => group.name === preference.name)
+          : undefined);
+      if (match && match.visible !== preference.visible) {
+        await viewer.setLayerVisibility(match.id, preference.visible);
+      }
+    }
+  }
+  if (!isCurrent()) return;
   if (viewMode !== 'continuous') viewer.setViewMode(viewMode);
   viewer.markCurrentPage(viewer.page);
   tools.applyState();
@@ -2611,13 +3325,18 @@ async function activateSession(session: DocumentSession): Promise<void> {
   annotationLayer.refreshAll();
   annotPanel.render();
   renderTabs();
-  // A freshly opened document starts with an empty history.
   history.reset(snapshotAnnotations());
   await refreshTitle();
-  // Annotations that already live in the file take precedence; the sidecar is only
-  // consulted when the PDF itself carried none.
-  const imported = await importAnnotationsFromPdf();
-  if (!imported) await loadSidecar();
+  // Only the first activation loads external annotation state. Re-activating a tab
+  // must not append the same PDF annotations again or overwrite newer in-memory edits.
+  if (!session.annotationsLoaded) {
+    const hasPdfState = session.bytes ? await hasPdfAnnotationState(new Uint8Array(session.bytes)) : false;
+    if (!isCurrent()) return;
+    const imported = hasPdfState ? await importAnnotationsFromPdf() : false;
+    if (!imported && !hasPdfState) await loadSidecar();
+    if (!isCurrent()) return;
+    session.annotationsLoaded = true;
+  }
   setStatus(`${session.pageCount} ${i18n.t('page')}`);
 }
 
@@ -2627,12 +3346,22 @@ async function activateSession(session: DocumentSession): Promise<void> {
  * An empty tab is reused rather than left behind, so the first document does not
  * strand a blank tab next to it.
  */
+async function promptPdfPassword(incorrect: boolean): Promise<string | null> {
+  return showInputDialog(i18n, {
+    title: i18n.t('passwordTitle'),
+    label: incorrect ? i18n.t('passwordIncorrect') : i18n.t('passwordPrompt'),
+    password: true,
+    confirm: i18n.t('passwordOpen'),
+    cancel: i18n.t('unsavedStay'),
+  });
+}
+
 async function openDocument(data: ArrayBuffer, name: string, path: string | null): Promise<void> {
   setStatus(i18n.t('loading'));
   // pdf.js transfers the buffer to its worker, which detaches the original. The
   // incremental write needs those bytes, so a copy is taken before the hand-off.
   const original = data.slice(0);
-  const opened = await openFromArrayBuffer(data, name);
+  const opened = await openFromArrayBuffer(data, name, promptPdfPassword);
   const reusable = activeSession && !activeSession.opened && !activeSession.annotations.dirty ? activeSession : null;
   const session = reusable ?? createSession(opened.title || name);
   session.name = opened.title || name;
@@ -2656,7 +3385,7 @@ async function loadUrl(url: string, name?: string): Promise<void> {
   const response = await fetch(url);
   const data = await response.arrayBuffer();
   const original = data.slice(0);
-  const opened = await openFromArrayBuffer(data, name ?? url.split('/').pop() ?? 'document.pdf');
+  const opened = await openFromArrayBuffer(data, name ?? url.split('/').pop() ?? 'document.pdf', promptPdfPassword);
   const reusable = activeSession && !activeSession.opened && !activeSession.annotations.dirty ? activeSession : null;
   const session = reusable ?? createSession(opened.title || name || 'document');
   session.name = opened.title || name || 'document';
@@ -2672,21 +3401,73 @@ async function loadUrl(url: string, name?: string): Promise<void> {
  * Closes a tab. The last tab is not removed but reset to an empty session, so there
  * is always somewhere for a newly opened document to go.
  */
+async function closeAllSessions(): Promise<void> {
+  const dirtySessions = sessions.filter((session) => session.opened && isDirty(session));
+  let discard = false;
+  if (dirtySessions.length > 0) {
+    const choice = await showUnsavedDialog(i18n, {
+      title: i18n.t('unsavedTitle'),
+      message: i18n.t('unsavedBody'),
+      save: i18n.t('unsavedSave'),
+      discard: i18n.t('unsavedDiscard'),
+      cancel: i18n.t('unsavedStay'),
+    });
+    if (choice === 'cancel') return;
+    discard = choice === 'discard';
+  }
+  for (const session of [...sessions]) {
+    if (!session.opened) continue;
+    if (!discard && isDirty(session)) {
+      if (session !== activeSession) await activateSession(session);
+      if (!(await saveIntoPdf({ force: true }))) return;
+    }
+    sessions.splice(sessions.indexOf(session), 1);
+    formLayers.get(session.id)?.clear();
+    formLayers.delete(session.id);
+  }
+  const empty = createSession();
+  sessions.push(empty);
+  await activateSession(empty);
+}
+
 function closeSession(id: string): void {
+  void closeSessionAsync(id);
+}
+
+async function closeSessionAsync(id: string): Promise<void> {
   const index = sessions.findIndex((s) => s.id === id);
   if (index < 0) return;
-  const session = sessions[index];
-  if (session.annotations.dirty && !window.confirm(i18n.t('closeConfirm'))) return;
-  sessions.splice(index, 1);
+  const session = sessions[index]!;
+  if (isDirty(session)) {
+    const choice = await showUnsavedDialog(i18n, {
+      title: i18n.t('unsavedTitle'),
+      message: i18n.t('unsavedBody'),
+      save: i18n.t('unsavedSave'),
+      discard: i18n.t('unsavedDiscard'),
+      cancel: i18n.t('unsavedStay'),
+    });
+    if (choice === 'cancel') return;
+    if (choice === 'save') {
+      if (session !== activeSession) await activateSession(session);
+      const saved = await saveIntoPdf({ force: true });
+      if (!saved || sessions.find((item) => item.id === id) !== session) return;
+    }
+  }
+  const currentIndex = sessions.indexOf(session);
+  if (currentIndex < 0) return;
+  sessions.splice(currentIndex, 1);
+  formLayers.get(session.id)?.clear();
+  formLayers.delete(session.id);
+  await session.opened?.destroy().catch(() => undefined);
 
   if (sessions.length === 0) {
     const empty = createSession();
     sessions.push(empty);
-    void activateSession(empty);
+    await activateSession(empty);
     return;
   }
   if (session === activeSession) {
-    void activateSession(sessions[Math.min(index, sessions.length - 1)]);
+    await activateSession(sessions[Math.min(currentIndex, sessions.length - 1)]!);
   } else {
     renderTabs();
   }
@@ -2887,11 +3668,20 @@ async function searchFolder(): Promise<void> {
     return;
   }
 
+  const generation = ++folderSearchGeneration;
+  folderSearchCancelled = false;
+  searchResults.setSearching(true);
+  showTab('search');
   const files = listed.files ?? [];
   const hits: ExternalHit[] = [];
   let scanned = 0;
-  for (const path of files) {
-    if (hits.length >= MAX_FOLDER_HITS) break;
+  let stopped = false;
+  try {
+    for (const path of files) {
+      if (generation !== folderSearchGeneration || folderSearchCancelled || hits.length >= MAX_FOLDER_HITS) {
+        stopped = folderSearchCancelled;
+        break;
+      }
     const file = await desktop.readFile(path);
     if (!file || !file.bytes) continue;
     scanned++;
@@ -2925,17 +3715,25 @@ async function searchFolder(): Promise<void> {
       // A file that will not parse is skipped, not fatal: one damaged PDF in a folder
       // should not stop the search.
     } finally {
-      await opened?.doc.destroy();
+      await opened?.destroy();
     }
   }
 
-  const base = i18n.t('folderDone').replace('{a}', String(scanned)).replace('{b}', String(hits.length));
-  const note = listed.truncated
+  } finally {
+    searchResults.setSearching(false);
+  }
+
+  const base = stopped
+    ? i18n.t('folderStopped')
+    : i18n.t('folderDone').replace('{a}', String(scanned)).replace('{b}', String(hits.length));
+  const note = !stopped && listed.truncated
     ? `${base}${i18n.t('folderTruncated').replace('{a}', String(files.length))}`
     : base;
-  searchResults.setExternal(query, hits, note);
-  showTab('search');
-  setStatus(hits.length === 0 ? i18n.t('folderNone') : note);
+  if (generation === folderSearchGeneration) {
+    searchResults.setExternal(query, hits, note);
+    showTab('search');
+  }
+  setStatus(stopped ? i18n.t('folderStopped') : hits.length === 0 ? i18n.t('folderNone') : note);
 }
 
 bindCommand(CMD.TabSearch, ui.tabSearch, { onClick: () => showTab('search') });
@@ -2973,6 +3771,18 @@ bindCommand(CMD.AnnotEllipse, ui.annotEllipse, { onClick: () => tools.setTool('e
 bindCommand(CMD.AnnotArrow, ui.annotArrow, { onClick: () => tools.setTool('arrow') });
 bindCommand(CMD.AnnotTextbox, ui.annotTextbox, { onClick: () => tools.setTool('textbox') });
 bindCommand(CMD.AnnotCallout, ui.annotCallout, { onClick: () => tools.setTool('callout') });
+bindCommand(CMD.AnnotPolygon, ui.annotPolygon, { onClick: () => tools.setTool('polygon') });
+bindCommand(CMD.AnnotPolyline, ui.annotPolyline, { onClick: () => tools.setTool('polyline') });
+bindCommand(CMD.AnnotCloud, ui.annotCloud, { onClick: () => tools.setTool('cloud') });
+bindCommand(CMD.AnnotMeasureFreeArea, ui.measureFreeArea, { onClick: () => tools.setTool('measure-free-area') });
+bindCommand(CMD.AnnotMeasureFreePerimeter, ui.measureFreePerimeter, { onClick: () => tools.setTool('measure-free-perimeter') });
+bindCommand(CMD.AnnotImageStamp, ui.annotImageStamp, { onClick: () => void chooseImageStamp() });
+bindCommand(CMD.EditCover, ui.editCover, { onClick: () => startPageEdit('cover') });
+bindCommand(CMD.EditText, ui.editText, { onClick: () => startPageEdit('text') });
+bindCommand(CMD.EditImage, ui.editImage, { onClick: () => void choosePageEditImage() });
+registerCommand(CMD.EditDelete, () => {
+  if (!annotationLayer.removeSelected()) setStatus(i18n.t('pageEditNone'));
+});
 bindCommand(CMD.ToolPointer, ui.toolPointer, { onClick: () => tools.setTool('pointer') });
 bindCommand(CMD.AnnotToggleVisible, ui.annotToggle, { onClick: () => toggleAnnotationVisibility() });
 bindCommand(CMD.AnnotMeasureDistance, ui.measureDistance, { onClick: () => tools.setTool('measure-distance') });
@@ -3058,6 +3868,7 @@ async function flattenAnnotations(): Promise<void> {
         // flattens to question marks is worse than one that flattens to English. The
         // interactive stamp still shows the reader's own language.
         stampLabel: item.stampId ? STAMP_PDF_NAMES[item.stampId] : item.note,
+        image: item.image,
       };
       if (list) list.push(input);
       else byPage.set(item.page, [input]);
@@ -3083,8 +3894,60 @@ async function flattenAnnotations(): Promise<void> {
   }
 }
 
+function startPageEdit(kind: PageEditKind): void {
+  if (!activeSession?.opened) return;
+  tools.setTool(kind === 'cover' ? 'edit-cover' : kind === 'text' ? 'edit-text' : 'edit-image');
+  setStatus(i18n.t(kind === 'cover' ? 'pageEditCoverHint' : kind === 'text' ? 'pageEditTextHint' : 'pageEditImageHint'));
+}
+
+async function choosePageEditImage(): Promise<void> {
+  const picked = await pickImageFile();
+  if (!picked) return;
+  try {
+    const bitmap = await createImageBitmap(picked);
+    const canvas = document.createElement('canvas');
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('2D canvas unavailable');
+    context.fillStyle = '#ffffff';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(bitmap, 0, 0);
+    pendingImageStamp = { bytes: dataUrlBytes(canvas.toDataURL('image/jpeg', 0.92)), width: bitmap.width, height: bitmap.height };
+    bitmap.close();
+    startPageEdit('image');
+  } catch (error) {
+    setStatus(`${i18n.t('imageStampFailed')}: ${String((error as Error)?.message ?? error)}`, true);
+  }
+}
+
 /** Which standard stamp the tool places. */
 let currentStamp: StampId = DEFAULT_STAMP;
+let pendingImageStamp: { bytes: Uint8Array; width: number; height: number } | null = null;
+
+/** Picks an image, normalises it to JPEG and arms the next page click. */
+async function chooseImageStamp(): Promise<void> {
+  const picked = await pickImageFile();
+  if (!picked) return;
+  try {
+    const bitmap = await createImageBitmap(picked);
+    const canvas = document.createElement('canvas');
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('2D canvas unavailable');
+    context.fillStyle = '#ffffff';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(bitmap, 0, 0);
+    const bytes = dataUrlBytes(canvas.toDataURL('image/jpeg', 0.92));
+    pendingImageStamp = { bytes, width: bitmap.width, height: bitmap.height };
+    bitmap.close();
+    tools.setTool('image-stamp');
+    setStatus(i18n.t('imageStampClick'));
+  } catch (error) {
+    setStatus(`${i18n.t('imageStampFailed')}: ${String((error as Error)?.message ?? error)}`, true);
+  }
+}
 
 /** Asks which stamp to place, and remembers the answer. */
 async function pickStamp(): Promise<void> {
@@ -3113,6 +3976,15 @@ function dataUrlBytes(dataUrl: string): Uint8Array {
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
   return bytes;
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
 }
 
 /**
@@ -3199,7 +4071,7 @@ async function summarizeAnnotations(): Promise<void> {
         });
       }
     } finally {
-      await opened.doc.destroy();
+      await opened.destroy();
     }
 
     const summary = createPdf(sheets);
@@ -3244,6 +4116,474 @@ async function pickPdfFile(): Promise<{ name: string; bytes: Uint8Array } | null
   return { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) };
 }
 
+async function pickFormDataFile(): Promise<{ name: string; bytes: Uint8Array } | null> {
+  if (desktop) {
+    const picked = await desktop.openFileDialog({
+      title: i18n.t('importFormData'),
+      filters: [{ name: 'XFDF / FDF / JSON', extensions: ['xfdf', 'fdf', 'json', 'txt', '*'] }],
+    });
+    if (!picked || !picked.bytes) return null;
+    if (picked.error) throw new Error(picked.error);
+    return { name: picked.name, bytes: picked.bytes };
+  }
+  const file = await new Promise<File | null>((resolve) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.xfdf,.fdf,.json,application/json,application/xml,text/xml';
+    input.style.display = 'none';
+    let settled = false;
+    const finish = (value: File | null): void => {
+      if (settled) return;
+      settled = true;
+      input.remove();
+      resolve(value);
+    };
+    input.addEventListener('change', () => finish(input.files?.[0] ?? null));
+    input.addEventListener('cancel', () => finish(null));
+    document.body.appendChild(input);
+    input.click();
+  });
+  if (!file) return null;
+  return { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) };
+}
+
+async function saveTextFile(text: string, suggestedName: string): Promise<boolean> {
+  const bytes = new TextEncoder().encode(text);
+  if (desktop) {
+    const target = await desktop.saveFileDialog({
+      title: i18n.t('exportDone'),
+      defaultPath: suggestedName,
+      filters: [{ name: 'Text / JSON', extensions: ['txt', 'json'] }],
+    });
+    if (!target) return false;
+    const result = await desktop.writeFile(target, bytes);
+    if (!result.ok) {
+      setStatus(`${i18n.t('pdfSaveFailed')}: ${result.error ?? target}`, true);
+      return false;
+    }
+  } else {
+    downloadBlob(new Blob([text], { type: 'text/plain;charset=utf-8' }), suggestedName);
+  }
+  setStatus(i18n.t('exportDone'));
+  return true;
+}
+
+async function addCurrentBookmark(): Promise<boolean> {
+  const session = activeSession;
+  if (!session?.key) return false;
+  const title = await showInputDialog(i18n, {
+    title: i18n.t('bookmarkAdd'),
+    label: `${i18n.t('pageNumber')} ${viewer.page}`,
+    initial: `${currentName.replace(/\.pdf$/i, '')} · p${viewer.page}`,
+    confirm: i18n.t('bookmarkAdd'),
+    cancel: i18n.t('unsavedStay'),
+  });
+  if (title === null) return false;
+  addBookmark(session.key, viewer.page, title);
+  setStatus(i18n.t('bookmarkAdded'));
+  return true;
+}
+
+function showReadingBookmarks(): void {
+  const session = activeSession;
+  if (!session?.key) return;
+  const render = (): void => {
+    showBookmarksDialog(i18n, {
+      title: i18n.resolveCommand(CMD.Bookmarks)?.title ?? '书签',
+      empty: i18n.t('bookmarkEmpty'),
+      bookmarks: listBookmarks(session.key!),
+      currentPage: viewer.page,
+      onJump: (page) => viewer.gotoPage(page),
+      onRemove: (id) => removeBookmark(session.key!, id),
+      onAdd: () => void addCurrentBookmark().then((added) => {
+        if (added) setTimeout(render, 0);
+      }),
+    });
+  };
+  render();
+}
+
+let attachmentSequence = 0;
+
+async function pickAttachmentFile(): Promise<{ name: string; bytes: Uint8Array; mime: string } | null> {
+  if (desktop) {
+    const picked = await desktop.openFileDialog({
+      title: i18n.t('attachmentAdd'),
+      filters: [{ name: i18n.resolveCommand(CMD.Attachments)?.title ?? 'Attachments', extensions: ['*'] }],
+    });
+    if (!picked || !picked.bytes) {
+      if (picked?.error) throw new Error(picked.error);
+      return null;
+    }
+    return { name: picked.name, bytes: picked.bytes, mime: 'application/octet-stream' };
+  }
+  const file = await new Promise<File | null>((resolve) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.style.display = 'none';
+    let settled = false;
+    const finish = (value: File | null): void => {
+      if (settled) return;
+      settled = true;
+      input.remove();
+      resolve(value);
+    };
+    input.addEventListener('change', () => finish(input.files?.[0] ?? null));
+    input.addEventListener('cancel', () => finish(null));
+    document.body.appendChild(input);
+    input.click();
+  });
+  if (!file) return null;
+  return {
+    name: file.name,
+    bytes: new Uint8Array(await file.arrayBuffer()),
+    mime: file.type || 'application/octet-stream',
+  };
+}
+
+async function loadSessionAttachments(session: DocumentSession): Promise<SessionAttachment[]> {
+  if (session.attachments) return session.attachments;
+  const doc = session.opened?.doc;
+  if (!doc) throw new Error(i18n.t('pdfNoBytes'));
+  const found = await doc.getAttachments();
+  const files: SessionAttachment[] = [];
+  for (const [id, info] of found?.entries() ?? []) {
+    // Content is lazy and sometimes absent from the metadata. Load every old file
+    // before allowing a deletion or save: the writer replaces the whole name tree,
+    // so an unreadable entry must not silently become a deletion.
+    const content = info.content ?? await doc.getAttachmentContent(id);
+    if (!content) throw new Error(`${info.filename || id}: ${i18n.t('attachmentLoadFailed')}`);
+    files.push({
+      id: `old:${++attachmentSequence}`,
+      name: String(info.filename || id),
+      description: String(info.description || ''),
+      bytes: content.slice(),
+      mime: 'application/octet-stream',
+    });
+  }
+  session.attachments = files;
+  return files;
+}
+
+async function showAttachments(): Promise<void> {
+  const session = activeSession;
+  if (!session?.opened) return;
+  let closeDialog: (() => void) | null = null;
+  let working = false;
+
+  const render = async (): Promise<void> => {
+    const current = activeSession;
+    if (!current?.opened || current !== session) return;
+    try {
+      const files = await loadSessionAttachments(current);
+      const rows = files.map((file) => ({
+        id: file.id,
+        name: file.name,
+        description: file.description ?? '',
+        size: file.bytes.length,
+      }));
+      closeDialog?.();
+      closeDialog = showAttachmentsDialog(i18n, {
+        title: i18n.resolveCommand(CMD.Attachments)?.title ?? '附件',
+        empty: i18n.t('attachmentEmpty'),
+        attachments: rows,
+        onSave: async (id, name) => {
+          try {
+            const file = current.attachments?.find((item) => item.id === id);
+            if (!file) throw new Error(i18n.t('attachmentLoadFailed'));
+            const safeName = name.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_');
+            if (desktop) {
+              const target = await desktop.saveFileDialog({
+                title: i18n.t('attachmentSave'),
+                defaultPath: safeName,
+              });
+              if (!target) return;
+              const result = await desktop.writeFile(target, file.bytes);
+              if (!result.ok) throw new Error(result.error ?? target);
+            } else {
+              downloadBlob(new Blob([file.bytes as BlobPart], { type: 'application/octet-stream' }), safeName);
+            }
+            setStatus(i18n.t('attachmentSaved'));
+          } catch (error) {
+            setStatus(`${i18n.t('attachmentSaveFailed')}: ${String((error as Error)?.message ?? error)}`, true);
+          }
+        },
+        onAdd: async () => {
+          if (working) return;
+          working = true;
+          try {
+            const picked = await pickAttachmentFile();
+            if (!picked) return;
+            const files = await loadSessionAttachments(current);
+            const baseName = picked.name.replace(/[\x00-\x1f]/g, '_').slice(0, 255) || 'attachment.bin';
+            const existing = files.find((file) => file.name === baseName);
+            if (existing) {
+              const replace = await showConfirmDialog(i18n, {
+                title: i18n.t('attachmentAdd'),
+                message: i18n.t('attachmentReplaceConfirm').replace('{name}', baseName),
+                confirm: i18n.t('attachmentReplace'),
+                cancel: i18n.t('printCancel'),
+              });
+              if (!replace) return;
+              existing.bytes = picked.bytes;
+              existing.mime = picked.mime;
+            } else {
+              files.push({ id: `new:${++attachmentSequence}`, ...picked });
+            }
+            current.attachmentsDirty = true;
+            renderTabs();
+            void refreshTitle();
+            await render();
+          } catch (error) {
+            setStatus(`${i18n.t('attachmentAddFailed')}: ${String((error as Error)?.message ?? error)}`, true);
+          } finally {
+            working = false;
+          }
+        },
+        onDelete: async (id) => {
+          if (working) return;
+          const files = await loadSessionAttachments(current);
+          const file = files.find((item) => item.id === id);
+          if (!file) return;
+          const confirmed = await showConfirmDialog(i18n, {
+            title: i18n.t('attachmentDelete'),
+            message: i18n.t('attachmentDeleteConfirm').replace('{name}', file.name),
+            confirm: i18n.t('attachmentDelete'),
+            cancel: i18n.t('printCancel'),
+          });
+          if (!confirmed) return;
+          current.attachments = files.filter((item) => item.id !== id);
+          current.attachmentsDirty = true;
+          renderTabs();
+          void refreshTitle();
+          await render();
+        },
+      });
+    } catch (error) {
+      setStatus(`${i18n.t('failed')}: ${String((error as Error)?.message ?? error)}`, true);
+    }
+  };
+
+  await render();
+}
+
+async function showSignatures(): Promise<void> {
+  const session = activeSession;
+  const doc = session?.opened?.doc;
+  if (!session || !doc) return;
+  const raw = await doc.getSignatures().catch(() => null);
+  // Resolving signatures can take time; do not open document A's panel over B.
+  if (session !== activeSession) return;
+  const rows: SignatureRow[] = (raw ?? []).map((item) => {
+    const value = item as Record<string, unknown>;
+    return {
+      meta: {
+        id: String(value['id'] ?? ''),
+        fieldName: typeof value['fieldName'] === 'string' ? value['fieldName'] : null,
+        signerName: typeof value['signerName'] === 'string' ? value['signerName'] : null,
+        reason: typeof value['reason'] === 'string' ? value['reason'] : null,
+        location: typeof value['location'] === 'string' ? value['location'] : null,
+        contactInfo: typeof value['contactInfo'] === 'string' ? value['contactInfo'] : null,
+        signingTime: typeof value['signingTime'] === 'string' ? value['signingTime'] : null,
+        filter: typeof value['filter'] === 'string' ? value['filter'] : null,
+        subFilter: typeof value['subFilter'] === 'string' ? value['subFilter'] : null,
+        byteRange: Array.isArray(value['byteRange']) ? value['byteRange'].filter((n): n is number => typeof n === 'number') : [],
+        coversWholeDocument: value['coversWholeDocument'] === true,
+        modificationsAfterSignature: typeof value['modificationsAfterSignature'] === 'number' ? value['modificationsAfterSignature'] : undefined,
+        revisionIndex: typeof value['revisionIndex'] === 'number' ? value['revisionIndex'] : undefined,
+      },
+    };
+  });
+  let dialog: SignaturesDialogController | null = null;
+  let verificationGeneration = 0;
+  const draw = (verifying: boolean): void => {
+    if (dialog) dialog.update(verifying);
+    else {
+      dialog = showSignaturesDialog(i18n, {
+        rows,
+        verifying,
+        onVerify: () => { void verifyAll(); },
+      });
+    }
+  };
+  const verifyAll = async (): Promise<void> => {
+    const generation = ++verificationGeneration;
+    draw(true);
+    const fileLength = session.bytes?.byteLength ?? 0;
+    for (const row of rows) {
+      try {
+        const data = await doc.getSignatureData(row.meta.id);
+        if (!data) throw new Error('signature data unavailable');
+        const verification = await verifySignature(row.meta, data.data, data.pkcs7, fileLength);
+        if (generation !== verificationGeneration) return;
+        row.verification = verification;
+        delete row.error;
+      } catch (error) {
+        if (generation !== verificationGeneration) return;
+        row.error = String((error as Error)?.message ?? error);
+      }
+    }
+    if (generation !== verificationGeneration) return;
+    draw(false);
+  };
+  draw(false);
+  if (rows.length > 0) await verifyAll();
+}
+
+async function showLayers(): Promise<void> {
+  const session = activeSession;
+  if (!session?.opened) return;
+  const layers = await viewer.layerGroups();
+  showLayersDialog(i18n, {
+    title: i18n.resolveCommand(CMD.Layers)?.title ?? '图层',
+    empty: i18n.t('layerEmpty'),
+    layers,
+    onToggle: (id, visible) => {
+      void viewer.setLayerVisibility(id, visible).then(async () => {
+        if (session !== activeSession || !session.key) return;
+        const current = await viewer.layerGroups();
+        if (session === activeSession) saveLayerVisibility(session.key, current);
+      });
+    },
+  });
+}
+
+async function exportDocumentText(): Promise<void> {
+  const doc = currentDoc?.doc;
+  if (!doc) return;
+  const value = await showInputDialog(i18n, {
+    title: i18n.resolveCommand(CMD.ExportText)?.title ?? '导出文本',
+    label: i18n.t('printRangeHint'),
+    initial: '1-' + doc.numPages,
+    confirm: i18n.t('pageOpsConfirm'),
+    cancel: i18n.t('printCancel'),
+  });
+  if (value === null) return;
+  const pages = parsePageRange(value, doc.numPages);
+  if (pages.length === 0) {
+    setStatus(i18n.t('pageOpsNoPages'), true);
+    return;
+  }
+  try {
+    const chunks: string[] = [];
+    for (const pageNumber of pages) {
+      const page = await doc.getPage(pageNumber);
+      const content = await page.getTextContent();
+      let lastY: number | null = null;
+      let line = '';
+      for (const item of content.items) {
+        if (!('str' in item)) continue;
+        const y = item.transform[5];
+        if (lastY !== null && Math.abs(y - lastY) > 2) {
+          chunks.push(line.trimEnd());
+          line = '';
+        }
+        line += item.str;
+        if ('hasEOL' in item && item.hasEOL) {
+          chunks.push(line.trimEnd());
+          line = '';
+        }
+        lastY = y;
+      }
+      if (line.trim()) chunks.push(line.trimEnd());
+      chunks.push(`\n--- ${pageNumber} ---\n`);
+    }
+    const stem = currentName.replace(/\.pdf$/i, '') || 'document';
+    await saveTextFile(chunks.join('\n'), `${stem}.txt`);
+  } catch (error) {
+    setStatus(`${i18n.t('failed')}: ${String((error as Error)?.message ?? error)}`, true);
+  }
+}
+
+async function exportFormData(): Promise<void> {
+  if (!activeFormLayer || activeFormLayer.allFields.length === 0) {
+    setStatus(i18n.t('formNoFields'), true);
+    return;
+  }
+  const payload = {
+    format: 'pdf-looker-pro-form-data',
+    version: 1,
+    document: currentName,
+    exportedAt: new Date().toISOString(),
+    fields: activeFormLayer.exportData(),
+  };
+  const stem = currentName.replace(/\.pdf$/i, '') || 'document';
+  await saveTextFile(JSON.stringify(payload, null, 2), `${stem}.form.json`);
+}
+
+async function exportFormDataFdf(): Promise<void> {
+  if (!activeFormLayer || activeFormLayer.allFields.length === 0) {
+    setStatus(i18n.t('formNoFields'), true);
+    return;
+  }
+  const format = await showChoiceDialog(i18n, {
+    title: i18n.resolveCommand(CMD.ExportFormDataFdf)?.title ?? 'XFDF / FDF',
+    label: i18n.t('formDataFormat'),
+    value: 'xfdf',
+    choices: [
+      { value: 'xfdf', label: 'XFDF (XML)' },
+      { value: 'fdf', label: 'FDF (PDF)' },
+    ],
+    confirm: i18n.t('pageOpsConfirm'),
+    cancel: i18n.t('printCancel'),
+  });
+  if (format === null) return;
+  const values = activeFormLayer.exportData();
+  const stem = currentName.replace(/\.pdf$/i, '') || 'document';
+  if (format === 'xfdf') {
+    await saveTextFile(encodeXfdf(values, currentName), `${stem}.xfdf`);
+    return;
+  }
+  const bytes = encodeFdf(values);
+  const name = `${stem}.fdf`;
+  try {
+    if (desktop) {
+      const target = await desktop.saveFileDialog({
+        title: i18n.t('exportDone'),
+        defaultPath: name,
+        filters: [{ name: 'FDF', extensions: ['fdf'] }],
+      });
+      if (!target) return;
+      const result = await desktop.writeFile(target, bytes);
+      if (!result.ok) throw new Error(result.error ?? target);
+    } else {
+      downloadBlob(new Blob([bytes as BlobPart], { type: 'application/vnd.fdf' }), name);
+    }
+    setStatus(i18n.t('exportDone'));
+  } catch (error) {
+    setStatus(`${i18n.t('formImportFailed')}: ${String((error as Error)?.message ?? error)}`, true);
+  }
+}
+
+async function importFormData(): Promise<void> {
+  if (!activeFormLayer || activeFormLayer.allFields.length === 0) {
+    setStatus(i18n.t('formNoFields'), true);
+    return;
+  }
+  const picked = await pickFormDataFile();
+  if (!picked) return;
+  try {
+    let data: unknown;
+    const name = picked.name.toLowerCase();
+    if (name.endsWith('.fdf') || (picked.bytes[0] === 0x25 && picked.bytes[1] === 0x46)) {
+      data = decodeFdf(picked.bytes);
+    } else {
+      const text = new TextDecoder('utf-8').decode(picked.bytes);
+      if (/^\s*</.test(text)) data = decodeXfdf(text);
+      else {
+        const parsed = JSON.parse(text) as { fields?: unknown };
+        data = parsed.fields ?? parsed;
+      }
+    }
+    const result = activeFormLayer.importData(data);
+    setStatus(i18n.t('formImported').replace('{n}', String(result.applied)));
+    void refreshTitle();
+    renderTabs();
+  } catch (error) {
+    setStatus(`${i18n.t('formImportFailed')}: ${String((error as Error)?.message ?? error)}`, true);
+  }
+}
+
 /**
  * Brings every page of another PDF into this one.
  *
@@ -3272,6 +4612,7 @@ async function mergeDocument(): Promise<void> {
   setStatus(i18n.t('loading'));
   let result;
   try {
+    await flushAnnotationsForStructureChange(session);
     result = await mergePdf(new Uint8Array(session.bytes), new Uint8Array(picked.bytes), Number.isFinite(at) ? at : total + 1);
   } catch (error) {
     setStatus(`${i18n.t('mergeFailed')}: ${String((error as Error)?.message ?? error)}`, true);
@@ -3284,13 +4625,40 @@ async function mergeDocument(): Promise<void> {
   for (let page = 1; page <= total; page++) {
     sourceToTarget.set(page, page < position ? page : page + result.inserted);
   }
-  const dropped = remapAnnotations(sourceToTarget);
-  await replaceDocumentBytes(result.bytes);
-  const note = i18n.t('mergeDone').replace('{n}', String(result.inserted));
-  setStatus(dropped > 0 ? `${note}（${dropped} 条批注随页面删除）` : note);
+  const dropped = remapAnnotations(sourceToTarget, session);
+  await replaceDocumentBytes(result.bytes, { session });
+  if (session === activeSession) {
+    const note = i18n.t('mergeDone').replace('{n}', String(result.inserted));
+    setStatus(dropped > 0 ? `${note}（${dropped} 条批注随页面删除）` : note);
+  }
 }
 
 registerCommand(CMD.SaveIntoPdf, () => void saveIntoPdf());
+registerCommand(CMD.SaveAs, () => void saveIntoPdf({ force: true, saveAs: true }));
+registerCommand(CMD.CopyPages, () => void copyPages());
+registerCommand(CMD.PastePages, () => void pastePages());
+registerCommand(CMD.ExportText, () => void exportDocumentText());
+registerCommand(CMD.ExportPagesImage, () => void exportPageImages());
+registerCommand(CMD.ExportImageOnlyCopy, () => void exportImageOnlyCopy());
+registerCommand(CMD.ExportFormData, () => void exportFormData());
+registerCommand(CMD.ExportFormDataFdf, () => void exportFormDataFdf());
+registerCommand(CMD.OcrDocument, () => void runOcr());
+registerCommand(CMD.Signatures, () => void showSignatures());
+registerCommand(CMD.ImportFormData, () => void importFormData());
+registerCommand(CMD.Attachments, () => void showAttachments());
+registerCommand(CMD.Bookmarks, () => showReadingBookmarks());
+registerCommand(CMD.Layers, () => void showLayers());
+registerCommand(CMD.ResetForm, () => {
+  if (!activeFormLayer || activeFormLayer.allFields.length === 0) {
+    setStatus(i18n.t('formNoFields'), true);
+    return;
+  }
+  activeFormLayer.reset();
+  void refreshTitle();
+  renderTabs();
+  setStatus(i18n.t('formResetDone'));
+});
+registerCommand(CMD.CloseAllFiles, () => void closeAllSessions());
 registerCommand(CMD.Undo, undoAnnotation);
 registerCommand(CMD.Redo, redoAnnotation);
 registerCommand(CMD.ExportAnnotations, () => void exportAnnotationsJson());
@@ -3571,6 +4939,8 @@ ui.pageInput.addEventListener('blur', () => {
 ui.findInput.addEventListener('input', scheduleFind);
 ui.findCase.addEventListener('change', scheduleFind);
 ui.findWord.addEventListener('change', scheduleFind);
+ui.findAnnot.addEventListener('change', scheduleFind);
+ui.findOutline.addEventListener('change', scheduleFind);
 ui.findInput.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') {
     e.preventDefault();
@@ -3689,7 +5059,283 @@ function toggleAnnotationVisibility(): void {
   setStatus(activeSession.annotationsHidden ? i18n.t('annotHidden') : i18n.t('annotShown'));
 }
 
-/** Renders the current page, with its annotations, to a PNG. */
+async function paintAnnotationsToCanvas(canvas: HTMLCanvasElement, pageNumber: number, scale: number): Promise<void> {
+  const context = canvas.getContext('2d');
+  if (!context) return;
+  for (const item of annotations.byPage(pageNumber)) {
+    const box = item.rect ?? item.rects?.[0];
+    const stroke = item.strokes?.[0];
+    if (!box && !stroke) continue;
+    context.save();
+    context.strokeStyle = item.color;
+    context.lineWidth = Math.max(1, (item.strokeWidth ?? 1.5) * scale);
+    context.fillStyle = item.color;
+    if (item.kind === 'image-stamp' && item.image && box) {
+      const image = new Image();
+      image.src = `data:image/jpeg;base64,${bytesToBase64(item.image.bytes)}`;
+      await image.decode().catch(() => undefined);
+      if (image.complete && image.naturalWidth > 0) context.drawImage(image, box.x * scale, box.y * scale, box.w * scale, box.h * scale);
+      context.restore();
+      continue;
+    }
+    if (stroke && (item.kind === 'polygon' || item.kind === 'polyline' || item.kind === 'cloud'
+      || item.kind === 'measure-free-area' || item.kind === 'measure-free-perimeter')) {
+      context.beginPath();
+      stroke.forEach((point, index) => {
+        if (index === 0) context.moveTo(point.x * scale, point.y * scale);
+        else context.lineTo(point.x * scale, point.y * scale);
+      });
+      if (item.kind !== 'polyline') {
+        context.closePath();
+        context.globalAlpha = 0.08;
+        context.fill();
+        context.globalAlpha = 1;
+      }
+      context.stroke();
+      context.restore();
+      continue;
+    }
+    if (!box) {
+      context.restore();
+      continue;
+    }
+    if (item.kind === 'highlight') {
+      context.globalAlpha = 0.38;
+      context.fillRect(box.x * scale, box.y * scale, box.w * scale, box.h * scale);
+    } else if (item.kind === 'ellipse') {
+      context.beginPath();
+      context.ellipse((box.x + box.w / 2) * scale, (box.y + box.h / 2) * scale, (box.w / 2) * scale, (box.h / 2) * scale, 0, 0, Math.PI * 2);
+      context.stroke();
+    } else if (item.strokes?.length) {
+      for (const stroke of item.strokes) {
+        context.beginPath();
+        stroke.forEach((point, index) => {
+          if (index === 0) context.moveTo(point.x * scale, point.y * scale);
+          else context.lineTo(point.x * scale, point.y * scale);
+        });
+        context.stroke();
+      }
+    } else {
+      context.strokeRect(box.x * scale, box.y * scale, box.w * scale, box.h * scale);
+    }
+    if (item.note && (item.kind === 'textbox' || item.kind === 'callout')) {
+      context.fillStyle = '#111827';
+      context.font = `${(item.fontSize ?? 12) * scale}px sans-serif`;
+      context.fillText(item.note, box.x * scale + 4, box.y * scale + (item.fontSize ?? 12) * scale + 4);
+    }
+    context.restore();
+  }
+}
+
+/**
+ * Rebuilds every page as a JPEG image in a brand-new PDF.
+ *
+ * This is intentionally lossy and structural: it exists for encrypted sources that
+ * our object writer cannot decrypt. It does not call pdf.js saveDocument/extractPages
+ * (both retain /Encrypt), and it does not replace the source session or its dirty flag.
+ */
+async function exportImageOnlyCopy(skipConfirmation = false, session = activeSession): Promise<boolean> {
+  if (!session?.opened) return false;
+  if (!skipConfirmation) {
+    const confirmed = await showConfirmDialog(i18n, {
+      title: i18n.t('imageOnlyCopyTitle'),
+      message: i18n.t('imageOnlyCopyConfirm'),
+      confirm: i18n.resolveCommand(CMD.ExportImageOnlyCopy)?.short ?? i18n.t('imageOnlyCopyTitle'),
+      cancel: i18n.t('printCancel'),
+    });
+    if (!confirmed) return false;
+  }
+
+  const source = session.opened.doc;
+  const total = source.numPages;
+  const pages: NewPage[] = [];
+  try {
+    for (let pageNumber = 1; pageNumber <= total; pageNumber++) {
+      if (!sessions.includes(session) || session.opened?.doc !== source) {
+        throw new Error('文档已关闭或替换');
+      }
+      setStatus(i18n.t('imageOnlyCopyProgress').replace('{done}', String(pageNumber)).replace('{total}', String(total)));
+      const page = await source.getPage(pageNumber);
+      // Scale 2 gives 144 DPI for a standard PDF point. Use the unrotated MediaBox
+      // for the generated page and bake pdf.js's page rotation into the image.
+      const base = page.getViewport({ scale: 1, rotation: 0 });
+      const rendered = page.getViewport({ scale: 2 });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.ceil(rendered.width));
+      canvas.height = Math.max(1, Math.ceil(rendered.height));
+      const context = canvas.getContext('2d', { alpha: false });
+      if (!context) throw new Error('2D canvas context unavailable');
+      context.fillStyle = '#ffffff';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      await page.render({ canvas, viewport: rendered, transform: [1, 0, 0, 1, 0, 0] }).promise;
+      if (session === activeSession) await paintAnnotationsToCanvas(canvas, pageNumber, 2);
+      const jpeg = dataUrlBytes(canvas.toDataURL('image/jpeg', 0.92));
+      const box: [number, number, number, number] = rendered.rotation % 180 === 0
+        ? [0, 0, Math.round(base.width), Math.round(base.height)]
+        : [0, 0, Math.round(base.height), Math.round(base.width)];
+      pages.push({ box, jpeg: { bytes: jpeg, width: canvas.width, height: canvas.height } });
+      canvas.width = 1;
+      canvas.height = 1;
+    }
+
+    const bytes = createPdf(pages);
+    const stem = (session.name || 'document').replace(/\.pdf$/i, '');
+    const targetName = `${stem}-image-only.pdf`;
+    if (desktop) {
+      const target = await desktop.saveFileDialog({
+        title: i18n.t('imageOnlyCopyTitle'),
+        defaultPath: targetName,
+        filters: [{ name: 'PDF', extensions: ['pdf'] }],
+      });
+      if (!target) return false;
+      const result = await desktop.writeFile(target, bytes);
+      if (!result.ok) throw new Error(result.error ?? target);
+    } else {
+      downloadBlob(new Blob([bytes as BlobPart], { type: 'application/pdf' }), targetName);
+    }
+    setStatus(i18n.t('imageOnlyCopyDone').replace('{n}', String(total)));
+    return true;
+  } catch (error) {
+    setStatus(`${i18n.t('imageOnlyCopyFailed')}: ${String((error as Error)?.message ?? error)}`, true);
+    return false;
+  }
+}
+
+/** Renders selected pages, with their annotations, to PNG or JPEG. */
+async function exportPageImages(): Promise<void> {
+  if (!viewer.hasDocument || !currentDoc) return;
+  const range = await showInputDialog(i18n, {
+    title: i18n.resolveCommand(CMD.ExportPagesImage)?.title ?? '导出页面图像',
+    label: i18n.t('printRangeHint'),
+    initial: String(viewer.page),
+    confirm: i18n.t('pageOpsConfirm'),
+    cancel: i18n.t('printCancel'),
+  });
+  if (range === null) return;
+  const pages = parsePageRange(range, viewer.pageCount);
+  if (pages.length === 0) {
+    setStatus(i18n.t('pageOpsNoPages'), true);
+    return;
+  }
+  const format = await showChoiceDialog(i18n, {
+    title: i18n.resolveCommand(CMD.ExportPagesImage)?.title ?? '导出页面图像',
+    label: i18n.t('imageFormat'),
+    value: 'png',
+    choices: [
+      { value: 'png', label: 'PNG' },
+      { value: 'jpeg', label: 'JPEG' },
+    ],
+    confirm: i18n.t('pageOpsConfirm'),
+    cancel: i18n.t('printCancel'),
+  });
+  if (format === null) return;
+  const stem = currentName.replace(/\.pdf$/i, '') || 'page';
+  let exported = 0;
+  try {
+    for (const pageNumber of pages) {
+      // Two-pass scale keeps text readable while limiting each canvas to one page.
+      const canvas = await viewer.renderPageBitmap(pageNumber, 2);
+      await paintAnnotationsToCanvas(canvas, pageNumber, 2);
+      const mime = format === 'jpeg' ? 'image/jpeg' : 'image/png';
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, mime, 0.92));
+      if (!blob) throw new Error('image encode failed');
+      downloadBlob(blob, `${stem}-p${pageNumber}.${format === 'jpeg' ? 'jpg' : 'png'}`);
+      exported++;
+      await new Promise((resolve) => setTimeout(resolve, 120));
+    }
+    setStatus(`${i18n.t('exportDone')}: ${exported}`);
+  } catch (error) {
+    setStatus(`${i18n.t('snapshotFail')}: ${String((error as Error)?.message ?? error)}`, true);
+  }
+}
+
+async function runOcr(): Promise<void> {
+  const session = activeSession;
+  const doc = session?.opened?.doc;
+  if (!session || !doc) return;
+  const rotation = viewer.getState().rotation;
+  const setup = await showOcrSetupDialog(i18n, { pageCount: session.pageCount, currentPage: viewer.page });
+  if (!setup || session !== activeSession) return;
+  let pages: number[];
+  try {
+    pages = parsePageRange(setup.range, doc.numPages);
+  } catch (error) {
+    setStatus(`${i18n.t('ocrFailed')}: ${String((error as Error)?.message ?? error)}`, true);
+    return;
+  }
+  if (pages.length === 0) {
+    setStatus(i18n.t('pageOpsNoPages'), true);
+    return;
+  }
+
+  const results: OcrPageResult[] = [];
+  let progress = '';
+  let error: string | undefined;
+  let closed = false;
+  let dialog: OcrDialogController | null = null;
+  const draw = (busy: boolean): void => {
+    if (closed) return;
+    const state = { results, progress, busy, ...(error ? { error } : {}) };
+    if (dialog) dialog.update(state);
+    else {
+      dialog = showOcrDialog(i18n, {
+        ...state,
+        onClose: () => { closed = true; },
+        onCopy: async () => {
+          try {
+            await navigator.clipboard.writeText(ocrPlainText(results));
+            setStatus(i18n.t('ocrCopied'));
+          } catch (reason) {
+            setStatus(`${i18n.t('ocrCopyFailed')}: ${String((reason as Error)?.message ?? reason)}`, true);
+          }
+        },
+        onSave: () => {
+          const stem = (session.name || 'document').replace(/\.pdf$/i, '');
+          void saveTextFile(ocrPlainText(results), `${stem}.ocr.txt`);
+        },
+      });
+    }
+  };
+
+  try {
+    for (let index = 0; index < pages.length; index++) {
+      if (closed) break;
+      const pageNumber = pages[index]!;
+      progress = i18n.t('ocrRunning')
+        .replace('{done}', String(index)).replace('{total}', String(pages.length))
+        .replace('{page}', String(pageNumber)).replace('{status}', 'render');
+      draw(true);
+      const canvas = await renderDocumentPageBitmap(doc, pageNumber, 3, rotation);
+      if (closed) { canvas.width = 1; canvas.height = 1; return; }
+      const recognized = await recognizeCanvas(canvas, setup.language as OcrLanguage, (update) => {
+        progress = i18n.t('ocrRunning')
+          .replace('{done}', String(index)).replace('{total}', String(pages.length))
+          .replace('{page}', String(pageNumber)).replace('{status}', update.status);
+        if (dialog && !closed) dialog.update({ results, progress, busy: true });
+      });
+      canvas.width = 1;
+      canvas.height = 1;
+      // The close button stops the next page; discard a job that finished after it.
+      if (closed) break;
+      results.push({ page: pageNumber, text: recognized.text, confidence: recognized.confidence });
+      progress = i18n.t('ocrRunning')
+        .replace('{done}', String(index + 1)).replace('{total}', String(pages.length))
+        .replace('{page}', String(pageNumber)).replace('{status}', 'done');
+      draw(true);
+    }
+    if (closed) return;
+    progress = i18n.t('ocrDone').replace('{n}', String(results.length));
+    draw(false);
+    setStatus(progress);
+  } catch (reason) {
+    if (closed) return;
+    error = String((reason as Error)?.message ?? reason);
+    progress = i18n.t('ocrFailed');
+    draw(false);
+    setStatus(`${progress}: ${error}`, true);
+  }
+}
+
 async function exportCurrentPage(): Promise<void> {
   if (!viewer.hasDocument) return;
   try {
@@ -3700,12 +5346,28 @@ async function exportCurrentPage(): Promise<void> {
     if (context && geometry) {
       for (const item of annotations.byPage(viewer.page)) {
         const box = item.rect ?? item.rects?.[0];
-        if (!box) continue;
+        const polygon = item.strokes?.[0];
+        if (!box && !polygon) continue;
         const k = scale;
         context.save();
         context.strokeStyle = item.color;
         context.lineWidth = 3;
         context.fillStyle = item.color;
+        if (polygon && (item.kind === 'polygon' || item.kind === 'polyline' || item.kind === 'cloud')) {
+          context.beginPath();
+          polygon.forEach((point, index) => {
+            if (index === 0) context.moveTo(point.x * k, point.y * k);
+            else context.lineTo(point.x * k, point.y * k);
+          });
+          if (item.kind !== 'polyline') context.closePath();
+          context.stroke();
+          context.restore();
+          continue;
+        }
+        if (!box) {
+          context.restore();
+          continue;
+        }
         if (item.kind === 'highlight') {
           context.globalAlpha = 0.38;
           context.fillRect(box.x * k, box.y * k, box.w * k, box.h * k);
@@ -3789,14 +5451,34 @@ async function initDesktop(): Promise<void> {
   bridge.onMenuCommand((payload) => dispatchCommand(payload.id, payload.data));
   bridge.onOpenFile((payload) => void openPath(payload.path, payload.name));
   bridge.onCloseRequested(() => {
-    if (annotations.dirty) {
-      const save = window.confirm(`${i18n.t('unsavedTitle')}\n\n${i18n.t('unsavedBody')}`);
-      if (save) {
-        void saveAnnotations().then(() => bridge.confirmClose());
+    const dirtySessions = sessions.filter((session) => isDirty(session));
+    if (dirtySessions.length === 0) {
+      bridge.confirmClose();
+      return;
+    }
+    void (async () => {
+      const choice = await showUnsavedDialog(i18n, {
+        title: i18n.t('unsavedTitle'),
+        message: i18n.t('unsavedBody'),
+        save: i18n.t('unsavedSave'),
+        discard: i18n.t('unsavedDiscard'),
+        cancel: i18n.t('unsavedStay'),
+      });
+      if (choice === 'cancel') return;
+      if (choice === 'discard') {
+        bridge.confirmClose();
         return;
       }
-    }
-    bridge.confirmClose();
+      // Save the active document first; for other dirty tabs, activate and save each
+      // in turn. A cancelled Save As or failed write keeps the application open.
+      for (const session of dirtySessions) {
+        if (!isDirty(session)) continue;
+        if (session !== activeSession) await activateSession(session);
+        const saved = await saveIntoPdf({ force: true });
+        if (!saved) return;
+      }
+      bridge.confirmClose();
+    })();
   });
 
   // A file passed on the command line or through a file association may have been
@@ -3869,3 +5551,5 @@ if (requested) {
 } else {
   setStatus(i18n.t('noDocument'));
 }
+
+window.addEventListener('pagehide', () => { void terminateOcr(); });

@@ -5,7 +5,7 @@
  * About dialog and the packaging configuration, so they cannot drift apart.
  */
 export const PRODUCT_NAME = 'PDF Looker Pro';
-export const PRODUCT_VERSION = '2.0.0';
+export const PRODUCT_VERSION = '3.0.0';
 export const PRODUCT_AUTHOR = 'Paolu';
 export const PRODUCT_EMAIL = 'dongfangxy@163.com';
 export const PRODUCT_TAGLINE = '轻快、专注的 PDF 阅读与批注工具';

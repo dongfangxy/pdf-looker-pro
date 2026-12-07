@@ -50,6 +50,8 @@ export interface AnnotationLayerOptions {
   currentTool(): string;
   /** Which standard stamp a click places. */
   currentStamp?: () => StampId;
+  /** Image waiting for a page click, supplied by the host file picker. */
+  pendingImageStamp?: () => { bytes: Uint8Array; width: number; height: number } | null;
   /** Called after a replacement mark is made, to collect its substitute text. */
   onReplaceCreated?: (item: Annotation) => void;
   /** The word drawn on a stamp of the given kind. */
@@ -91,10 +93,24 @@ const KIND_BY_TOOL: Record<string, AnnotKind> = {
   'measure-distance': 'measure-distance',
   'measure-perimeter': 'measure-perimeter',
   'measure-area': 'measure-area',
+  polygon: 'polygon',
+  polyline: 'polyline',
+  cloud: 'cloud',
+  'measure-free-area': 'measure-free-area',
+  'measure-free-perimeter': 'measure-free-perimeter',
+  'image-stamp': 'image-stamp',
+  'edit-cover': 'rect',
+  'edit-text': 'textbox',
+  'edit-image': 'image-stamp',
 };
 
 /** Kinds dragged out as a bounding box rather than drawn point by point. */
-const BOX_KINDS: ReadonlySet<AnnotKind> = new Set<AnnotKind>(['rect', 'ellipse', 'arrow', 'textbox', 'callout']);
+const BOX_KINDS: ReadonlySet<AnnotKind> = new Set<AnnotKind>(['rect', 'ellipse', 'arrow', 'textbox', 'callout', 'image-stamp']);
+const PAGE_EDIT_BY_TOOL: Record<string, 'cover' | 'text' | 'image'> = {
+  'edit-cover': 'cover',
+  'edit-text': 'text',
+  'edit-image': 'image',
+};
 
 /** Kinds that ask for text once the geometry exists. */
 const TEXT_KINDS: ReadonlySet<AnnotKind> = new Set<AnnotKind>(['textbox', 'callout']);
@@ -108,8 +124,23 @@ function biggerThan(rect: AnnotRect, dx: number, dy: number): AnnotRect {
 }
 
 /** Measurements. Distance is a two-point line; the other two are dragged rectangles. */
-const MEASURE_KINDS: ReadonlySet<AnnotKind> = new Set<AnnotKind>(['measure-distance', 'measure-perimeter', 'measure-area']);
+const MEASURE_KINDS: ReadonlySet<AnnotKind> = new Set<AnnotKind>([
+  'measure-distance', 'measure-perimeter', 'measure-area', 'measure-free-area', 'measure-free-perimeter',
+]);
 const RECT_MEASURE_KINDS: ReadonlySet<AnnotKind> = new Set<AnnotKind>(['measure-perimeter', 'measure-area']);
+const POINT_TOOL_KINDS: ReadonlySet<AnnotKind> = new Set<AnnotKind>([
+  'polygon', 'polyline', 'cloud', 'measure-free-area', 'measure-free-perimeter',
+]);
+const VERTEX_EDIT_KINDS: ReadonlySet<AnnotKind> = new Set<AnnotKind>([
+  'polygon', 'polyline', 'cloud', 'measure-perimeter', 'measure-area',
+  'measure-free-area', 'measure-free-perimeter',
+]);
+const CLOUD_KINDS: ReadonlySet<AnnotKind> = new Set<AnnotKind>(['cloud']);
+
+interface ScreenPoint {
+  left: number;
+  top: number;
+}
 
 export function annotationKindForTool(tool: string): AnnotKind | null {
   return KIND_BY_TOOL[tool] ?? null;
@@ -120,6 +151,15 @@ export function isTextMarkupKind(kind: AnnotKind): boolean {
 }
 
 /** Formats a colour with an alpha channel for overlay painting. */
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
 function withAlpha(color: string, alpha: number): string {
   const hex = color.replace('#', '');
   if (hex.length !== 6) return color;
@@ -140,6 +180,9 @@ export class AnnotationLayer {
   private selectedId: string | null = null;
 
   private gesture: { kind: AnnotKind; page: number; start: AnnotPoint; points: AnnotPoint[] } | null = null;
+  /** Click-by-click polygon drawing. Unlike `gesture`, it survives between clicks. */
+  private pointDraft: { kind: AnnotKind; page: number; points: AnnotPoint[]; cursor: AnnotPoint } | null = null;
+  private vertexDrag: { id: string; page: number; index: number; points: AnnotPoint[] } | null = null;
   private preview: HTMLDivElement | null = null;
   private selectionBar: HTMLDivElement | null = null;
   /** Stroke applied to newly created shapes; mirrored from the toolbar. */
@@ -169,6 +212,7 @@ export class AnnotationLayer {
     options.scroll.addEventListener('pointerup', this.onPointerUp, true);
     options.scroll.addEventListener('pointercancel', this.onPointerUp, true);
     options.scroll.addEventListener('dblclick', this.onDoubleClick, true);
+    window.addEventListener('keydown', this.onKeyDown, true);
   }
 
   get selected(): string | null {
@@ -348,12 +392,21 @@ export class AnnotationLayer {
     this.paintSelectionBar();
   }
 
+  /** Cancels an in-progress point sequence when the host changes tools. */
+  cancelPointDraft(): void {
+    this.pointDraft = null;
+    this.preview?.remove();
+    this.preview = null;
+  }
+
   /** Drops overlays for pages that no longer exist (a new document was opened). */
   reset(): void {
     for (const overlay of this.overlays.values()) overlay.remove();
     this.overlays.clear();
     this.selectedId = null;
+    this.vertexDrag = null;
     this.cancelGesture();
+    this.cancelPointDraft();
   }
 
   private paintAnnotation(overlay: HTMLDivElement, item: Annotation, geometry: PageGeometry): void {
@@ -386,13 +439,16 @@ export class AnnotationLayer {
         // Dashed, so a replacement reads differently from a plain strikeout at a glance.
         part.style.borderTop = `${strokePx}px dashed ${item.color}`;
         part.style.background = withAlpha(item.color, 0.1);
+      } else if (item.pageEdit === 'cover') {
+        part.style.border = 'none';
+        part.style.background = '#ffffff';
       } else if (item.kind === 'rect' || item.kind === 'ellipse') {
         part.style.border = `${strokePx}px ${item.strokeDash ? 'dashed' : 'solid'} ${item.color}`;
         part.style.borderRadius = item.kind === 'ellipse' ? '50%' : '0';
         part.style.background = withAlpha(item.color, 0.08);
       } else if (item.kind === 'textbox' || item.kind === 'callout') {
-        part.style.border = `${strokePx}px ${item.strokeDash ? 'dashed' : 'solid'} ${item.color}`;
-        part.style.background = 'rgba(255,255,255,0.92)';
+        part.style.border = item.pageEdit === 'text' ? 'none' : `${strokePx}px ${item.strokeDash ? 'dashed' : 'solid'} ${item.color}`;
+        part.style.background = item.pageEdit === 'text' ? '#ffffff' : 'rgba(255,255,255,0.92)';
         part.style.color = '#1f2937';
         part.style.padding = `${2 * scale}px ${4 * scale}px`;
         part.style.overflow = 'visible';
@@ -404,6 +460,11 @@ export class AnnotationLayer {
         part.style.background = item.color;
         part.style.borderRadius = '3px';
         part.style.boxShadow = '0 1px 3px rgba(0,0,0,0.4)';
+      } else if (item.kind === 'image-stamp' && item.image) {
+        part.style.backgroundImage = `url(data:image/jpeg;base64,${bytesToBase64(item.image.bytes)})`;
+        part.style.backgroundSize = '100% 100%';
+        part.style.backgroundRepeat = 'no-repeat';
+        part.style.border = 'none';
       } else if (item.kind === 'stamp') {
         // Two rules and centred lettering: the shape readers recognise as a stamp.
         part.style.border = `${Math.max(1, strokePx)}px solid ${item.color}`;
@@ -438,22 +499,56 @@ export class AnnotationLayer {
       svg.setAttribute('height', '100%');
       for (const stroke of item.strokes) {
         const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-        const points = stroke.map((p) => {
-          const s = toScreen({ x: p.x, y: p.y, w: 0, h: 0 }, rotation, pageWidth, pageHeight, scale);
-          return `${s.left.toFixed(1)},${s.top.toFixed(1)}`;
-        });
-        path.setAttribute('d', `M ${points.join(' L ')}`);
-        path.setAttribute('fill', 'none');
+        const points = this.screenPoints(stroke, geometry);
+        if (CLOUD_KINDS.has(item.kind)) {
+          path.setAttribute('d', this.cloudPath(points, true));
+          path.setAttribute('fill', withAlpha(item.color, 0.08));
+        } else {
+          const d = points.map((s, i) => `${i === 0 ? 'M' : 'L'} ${s.left.toFixed(1)},${s.top.toFixed(1)}`).join(' ');
+          const closed = item.kind === 'polygon';
+          path.setAttribute('d', closed ? `${d} Z` : d);
+          path.setAttribute('fill', closed ? withAlpha(item.color, 0.08) : 'none');
+        }
         path.setAttribute('stroke', item.color);
-        path.setAttribute('stroke-width', '2');
+        path.setAttribute('stroke-width', String((item.strokeWidth ?? 1.5) * scale));
         path.setAttribute('stroke-linecap', 'round');
         path.setAttribute('stroke-linejoin', 'round');
+        if (item.strokeDash === true) path.setAttribute('stroke-dasharray', `${4 * scale} ${3 * scale}`);
         svg.appendChild(path);
       }
       node.appendChild(svg);
     }
 
     overlay.appendChild(node);
+  }
+
+  private screenPoints(points: readonly AnnotPoint[], geometry: PageGeometry): ScreenPoint[] {
+    return points.map((p) => {
+      const s = toScreen({ x: p.x, y: p.y, w: 0, h: 0 }, geometry.rotation, geometry.pageWidth, geometry.pageHeight, geometry.scale);
+      return { left: s.left, top: s.top };
+    });
+  }
+
+  /** A scalloped path made from small semicircular arcs along each polygon edge. */
+  private cloudPath(points: readonly ScreenPoint[], closed: boolean): string {
+    if (points.length < 2) return '';
+    const parts = [`M ${points[0]!.left.toFixed(1)} ${points[0]!.top.toFixed(1)}`];
+    const edgeCount = closed ? points.length : points.length - 1;
+    for (let i = 0; i < edgeCount; i++) {
+      const a = points[i]!;
+      const b = points[(i + 1) % points.length]!;
+      const length = Math.hypot(b.left - a.left, b.top - a.top);
+      const bumps = Math.max(1, Math.round(length / 28));
+      const radius = length / (bumps * 2);
+      for (let j = 1; j <= bumps; j++) {
+        const t = j / bumps;
+        const x = a.left + (b.left - a.left) * t;
+        const y = a.top + (b.top - a.top) * t;
+        parts.push(`A ${radius.toFixed(2)} ${radius.toFixed(2)} 0 0 1 ${x.toFixed(1)} ${y.toFixed(1)}`);
+      }
+    }
+    if (closed) parts.push('Z');
+    return parts.join(' ');
   }
 
   /** Text for a measurement, in the unit the reader chose. */
@@ -471,6 +566,9 @@ export class AnnotationLayer {
       const last = points[points.length - 1];
       const total = polylineLength(points) + (first && last ? distance(last, first) : 0);
       return formatLength(total, userUnit, unit);
+    }
+    if (item.kind === 'measure-free-perimeter') {
+      return formatLength(polylineLength(points), userUnit, unit);
     }
     return formatArea(polygonArea(points), userUnit, unit);
   }
@@ -490,9 +588,9 @@ export class AnnotationLayer {
     svg.setAttribute('height', '100%');
     const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
     const d = screen.map((s, i) => `${i === 0 ? 'M' : 'L'} ${s.left.toFixed(1)},${s.top.toFixed(1)}`).join(' ');
-    const closed = item.kind !== 'measure-distance';
+    const closed = item.kind !== 'measure-distance' && item.kind !== 'measure-free-perimeter';
     path.setAttribute('d', closed ? `${d} Z` : d);
-    path.setAttribute('fill', item.kind === 'measure-area' ? withAlpha(item.color, 0.18) : 'none');
+    path.setAttribute('fill', item.kind === 'measure-area' || item.kind === 'measure-free-area' ? withAlpha(item.color, 0.18) : 'none');
     path.setAttribute('stroke', item.color);
     path.setAttribute('stroke-width', String((item.strokeWidth ?? 2) * scale));
     path.setAttribute('stroke-linejoin', 'round');
@@ -627,6 +725,28 @@ export class AnnotationLayer {
   private readonly onPointerDown = (event: PointerEvent): void => {
     if (event.button !== 0) return;
 
+    // The selection toolbar lives inside the page overlay. Its buttons must receive
+    // their own pointerdown/click; otherwise this capture handler interprets the
+    // click as a drag/new annotation on the mark underneath the toolbar.
+    if ((event.target as HTMLElement | null)?.closest?.('.annot-selbar')) return;
+
+    // A vertex handle takes priority over frame dragging and new-shape creation.
+    const vertex = (event.target as HTMLElement | null)?.closest?.('.annot-vertex');
+    if (vertex instanceof HTMLElement) {
+      const id = vertex.dataset['annotId'];
+      const index = Number(vertex.dataset['vertexIndex']);
+      const target = id ? this.store.byId(id) : null;
+      const points = target?.strokes?.[0];
+      if (target && points && Number.isInteger(index) && index >= 0 && index < points.length) {
+        this.vertexDrag = { id: target.id, page: target.page, index, points: points.map((p) => ({ ...p })) };
+        this.select(target.id);
+        this.options.scroll.setPointerCapture(event.pointerId);
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+    }
+
     // Re-sizing takes priority over selection and creation.
     const grip = (event.target as HTMLElement | null)?.closest?.('.annot-resize');
     if (grip instanceof HTMLElement) {
@@ -652,10 +772,28 @@ export class AnnotationLayer {
     const point = this.toPageSpace(page, event.clientX, event.clientY);
     if (!point) return;
 
+    // Once a polygon sequence has started, subsequent clicks belong to that sequence
+    // even when they land near an existing stroke or the first vertex.
+    const draftKind = annotationKindForTool(tool);
+    if (this.pointDraft && draftKind && POINT_TOOL_KINDS.has(draftKind)
+      && this.pointDraft.kind === draftKind && this.pointDraft.page === page) {
+      event.preventDefault();
+      event.stopPropagation();
+      this.addDraftPoint(draftKind, page, point);
+      return;
+    }
+
     // An existing annotation is selectable under **any** tool. Making the user switch
     // back to the pointer first to touch something already on screen is a wasted step.
     const hit = this.store.hitTest(page, point);
     if (hit) {
+      const pendingImage = draftKind === 'image-stamp' ? this.options.pendingImageStamp?.() : null;
+      if (pendingImage) {
+        event.preventDefault();
+        event.stopPropagation();
+        this.addImageStamp(page, point, pendingImage);
+        return;
+      }
       this.select(hit.id);
       // A text tool pressed on an existing text box edits that box. Stacking a second
       // empty one on top is what makes a reader believe the annotation cannot be
@@ -688,6 +826,13 @@ export class AnnotationLayer {
     // Text markup is driven by the selection the drag creates, not by this handler.
     if (isTextMarkupKind(kind)) return;
 
+    if (POINT_TOOL_KINDS.has(kind)) {
+      event.preventDefault();
+      event.stopPropagation();
+      this.addDraftPoint(kind, page, point);
+      return;
+    }
+
     if (kind === 'note') {
       event.preventDefault();
       event.stopPropagation();
@@ -702,6 +847,15 @@ export class AnnotationLayer {
       return;
     }
 
+    if (kind === 'image-stamp') {
+      const image = this.options.pendingImageStamp?.();
+      if (!image) return;
+      event.preventDefault();
+      event.stopPropagation();
+      this.addImageStamp(page, point, image);
+      return;
+    }
+
     this.gesture = { kind, page, start: point, points: [point] };
     this.options.scroll.setPointerCapture(event.pointerId);
     event.preventDefault();
@@ -709,6 +863,22 @@ export class AnnotationLayer {
   };
 
   private readonly onPointerMove = (event: PointerEvent): void => {
+    if (this.vertexDrag) {
+      const point = this.toPageSpace(this.vertexDrag.page, event.clientX, event.clientY);
+      if (point) {
+        const points = this.vertexDrag.points.map((p) => ({ ...p }));
+        points[this.vertexDrag.index] = point;
+        this.store.setGeometry(this.vertexDrag.id, { strokes: [points] });
+        this.renderPage(this.vertexDrag.page);
+        const item = this.store.byId(this.vertexDrag.id);
+        const overlay = this.overlays.get(this.vertexDrag.page);
+        const geometry = this.options.geometryFor(this.vertexDrag.page);
+        if (item && overlay && geometry) this.paintSelectionFrame(overlay, item, geometry);
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     if (this.resize) {
       const geometry = this.options.geometryFor(this.resize.page);
       if (geometry) {
@@ -726,6 +896,14 @@ export class AnnotationLayer {
       this.updateDrag(event);
       return;
     }
+    if (this.pointDraft) {
+      const point = this.toPageSpace(this.pointDraft.page, event.clientX, event.clientY);
+      if (point) {
+        this.pointDraft.cursor = point;
+        this.drawPointDraft();
+      }
+      return;
+    }
     if (!this.gesture) return;
     const point = this.toPageSpace(this.gesture.page, event.clientX, event.clientY);
     if (!point) return;
@@ -735,6 +913,16 @@ export class AnnotationLayer {
   };
 
   private readonly onPointerUp = (event: PointerEvent): void => {
+    if (this.vertexDrag) {
+      this.vertexDrag = null;
+      try {
+        this.options.scroll.releasePointerCapture(event.pointerId);
+      } catch {
+        // Capture may already be gone.
+      }
+      this.afterChange();
+      return;
+    }
     if (this.resize) {
       this.resize = null;
       try {
@@ -810,6 +998,31 @@ export class AnnotationLayer {
     await this.editTextInPlace(item, page, { removeIfEmpty: true, wide: true });
   }
 
+  /** Places a JPEG image centred on the click, constrained to a useful default size. */
+  private addImageStamp(
+    page: number,
+    point: AnnotPoint,
+    image: { bytes: Uint8Array; width: number; height: number },
+  ): void {
+    const maxWidth = 180;
+    const maxHeight = 180;
+    const scale = Math.min(maxWidth / image.width, maxHeight / image.height, 1);
+    const width = Math.max(24, image.width * scale);
+    const height = Math.max(24, image.height * scale);
+    const item = this.store.add({
+      page,
+      kind: 'image-stamp',
+      pageEdit: this.options.currentTool() === 'edit-image' ? 'image' : undefined,
+      color: this.activeColor ?? DEFAULT_COLORS['image-stamp'],
+      rect: { x: point.x - width / 2, y: point.y - height / 2, w: width, h: height },
+      strokeWidth: 0,
+      image,
+    });
+    this.afterChange();
+    this.options.onCreated();
+    this.select(item.id);
+  }
+
   /**
    * Places a stamp centred on the click.
    *
@@ -859,10 +1072,18 @@ export class AnnotationLayer {
        * typed where it will live. Committing nothing removes it again, so an
        * accidental drag does not leave an empty box behind.
        */
-      private async addTextAnnotation(page: number, kind: AnnotKind, color: string, rect: AnnotRect, autoFit: boolean): Promise<void> {
+      private async addTextAnnotation(
+        page: number,
+        kind: AnnotKind,
+        color: string,
+        rect: AnnotRect,
+        autoFit: boolean,
+        pageEdit?: 'text',
+      ): Promise<void> {
         const item = this.store.add({
           page,
           kind,
+          ...(pageEdit ? { pageEdit } : {}),
           color,
           rect,
           note: '',
@@ -891,7 +1112,21 @@ export class AnnotationLayer {
     frame.style.top = `${s.top - 3}px`;
     frame.style.width = `${s.width + 6}px`;
     frame.style.height = `${s.height + 6}px`;
-    if (TEXT_KINDS.has(item.kind)) {
+    if (VERTEX_EDIT_KINDS.has(item.kind)) {
+      const points = item.strokes?.[0] ?? [];
+      points.forEach((point, index) => {
+        const p = toScreen({ ...point, w: 0, h: 0 }, geometry.rotation, geometry.pageWidth, geometry.pageHeight, geometry.scale);
+        const vertex = document.createElement('button');
+        vertex.type = 'button';
+        vertex.className = 'annot-vertex';
+        vertex.dataset['annotId'] = item.id;
+        vertex.dataset['vertexIndex'] = String(index);
+        vertex.title = i18nResizeHint;
+        vertex.style.left = `${p.left - s.left + 3 - 5}px`;
+        vertex.style.top = `${p.top - s.top + 3 - 5}px`;
+        frame.appendChild(vertex);
+      });
+    } else if (TEXT_KINDS.has(item.kind)) {
       // The grip doubles as the frame's corner marker; a decorative handle on top
       // would swallow the pointer events the drag needs.
       const grip = document.createElement('div');
@@ -957,7 +1192,11 @@ export class AnnotationLayer {
     const ys = points.map((p) => p.y);
     const minX = Math.min(...xs);
     const minY = Math.min(...ys);
-    return { x: minX, y: minY, w: Math.max(...xs) - minX, h: Math.max(...ys) - minY };
+    const maxX = Math.max(...xs);
+    const maxY = Math.max(...ys);
+    // A zero-width/height line still needs a visible frame and a target for its
+    // selection controls; expand only the degenerate dimension.
+    return { x: minX, y: minY, w: Math.max(maxX - minX, 2), h: Math.max(maxY - minY, 2) };
   }
 
   /** Captures the annotation geometry so a drag can be applied, then committed. */
@@ -1003,8 +1242,33 @@ export class AnnotationLayer {
     event.preventDefault();
   }
 
+  private readonly onKeyDown = (event: KeyboardEvent): void => {
+    if (!this.pointDraft) return;
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      event.stopPropagation();
+      this.finishPointDraft();
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      this.cancelPointDraft();
+    } else if ((event.key === 'Backspace' || event.key === 'Delete') && this.pointDraft.points.length > 0) {
+      event.preventDefault();
+      event.stopPropagation();
+      this.pointDraft.points.pop();
+      if (this.pointDraft.points.length === 0) this.cancelPointDraft();
+      else this.drawPointDraft();
+    }
+  };
+
   /** Double-clicking a text-bearing annotation edits it on the page. */
   private readonly onDoubleClick = (event: MouseEvent): void => {
+    if (this.pointDraft) {
+      event.preventDefault();
+      event.stopPropagation();
+      this.finishPointDraft();
+      return;
+    }
     if (this.options.currentTool() !== 'pointer') return;
     const page = this.options.pageAtPoint(event.clientX, event.clientY);
     if (page === null) return;
@@ -1084,6 +1348,74 @@ export class AnnotationLayer {
     });
   }
 
+  private addDraftPoint(kind: AnnotKind, page: number, point: AnnotPoint): void {
+    if (!this.pointDraft || this.pointDraft.kind !== kind || this.pointDraft.page !== page) {
+      this.cancelPointDraft();
+      this.pointDraft = { kind, page, points: [point], cursor: point };
+    } else {
+      const previous = this.pointDraft.points[this.pointDraft.points.length - 1];
+      if (!previous || distance(previous, point) >= 2) this.pointDraft.points.push(point);
+    }
+    this.drawPointDraft();
+  }
+
+  private finishPointDraft(): void {
+    const draft = this.pointDraft;
+    if (!draft) return;
+    const points = draft.points.filter((point, index, all) => {
+      if (index === 0) return true;
+      return distance(point, all[index - 1]!) >= 0.5;
+    });
+    const minimum = draft.kind === 'polyline' || draft.kind === 'measure-free-perimeter' ? 2 : 3;
+    this.cancelPointDraft();
+    if (points.length < minimum) return;
+    this.store.add({
+      page: draft.page,
+      kind: draft.kind,
+      color: this.activeColor ?? DEFAULT_COLORS[draft.kind],
+      strokes: [points],
+      strokeWidth: this.activeStrokeWidth,
+      strokeDash: this.activeStrokeDash,
+    });
+    this.afterChange();
+    this.options.onCreated();
+  }
+
+  private drawPointDraft(): void {
+    const draft = this.pointDraft;
+    if (!draft) return;
+    const geometry = this.options.geometryFor(draft.page);
+    if (!geometry) return;
+    const overlay = this.overlayFor(draft.page, geometry.element);
+    this.preview?.remove();
+    const preview = document.createElement('div');
+    preview.className = 'annot annot-preview annot-point-draft';
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('class', 'annot-ink');
+    const points = this.screenPoints([...draft.points, draft.cursor], geometry);
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    const d = points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.left.toFixed(1)},${p.top.toFixed(1)}`).join(' ');
+    path.setAttribute('d', d);
+    path.setAttribute('fill', 'none');
+    path.setAttribute('stroke', this.activeColor ?? DEFAULT_COLORS[draft.kind]);
+    path.setAttribute('stroke-width', String(this.activeStrokeWidth * geometry.scale));
+    path.setAttribute('stroke-dasharray', `${4 * geometry.scale} ${3 * geometry.scale}`);
+    svg.appendChild(path);
+    for (const p of points.slice(0, -1)) {
+      const dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      dot.setAttribute('cx', String(p.left));
+      dot.setAttribute('cy', String(p.top));
+      dot.setAttribute('r', String(Math.max(3, 3 * geometry.scale)));
+      dot.setAttribute('fill', '#fff');
+      dot.setAttribute('stroke', this.activeColor ?? DEFAULT_COLORS[draft.kind]);
+      dot.setAttribute('stroke-width', '1.5');
+      svg.appendChild(dot);
+    }
+    preview.appendChild(svg);
+    overlay.appendChild(preview);
+    this.preview = preview;
+  }
+
   private commitGesture(gesture: { kind: AnnotKind; page: number; start: AnnotPoint; points: AnnotPoint[] }, clientX: number, clientY: number): void {
     const end = this.toPageSpace(gesture.page, clientX, clientY) ?? gesture.points[gesture.points.length - 1];
     if (!end) return;
@@ -1127,6 +1459,25 @@ export class AnnotationLayer {
       return;
     }
 
+    if (this.options.currentTool() === 'edit-image' && gesture.kind === 'image-stamp') {
+      const rect: AnnotRect = {
+        x: Math.min(gesture.start.x, end.x),
+        y: Math.min(gesture.start.y, end.y),
+        w: Math.abs(end.x - gesture.start.x),
+        h: Math.abs(end.y - gesture.start.y),
+      };
+      const image = this.options.pendingImageStamp?.();
+      if (!image || rect.w < 4 || rect.h < 4) return;
+      this.store.add({
+        page: gesture.page, kind: 'image-stamp', pageEdit: 'image',
+        color: this.activeColor ?? DEFAULT_COLORS['image-stamp'], rect,
+        strokeWidth: 0, image,
+      });
+      this.afterChange();
+      this.options.onCreated();
+      return;
+    }
+
     if (BOX_KINDS.has(gesture.kind)) {
       const rect: AnnotRect = {
         x: Math.min(gesture.start.x, end.x),
@@ -1141,13 +1492,20 @@ export class AnnotationLayer {
         const box = dragged ? rect : this.defaultTextBox(gesture.page, gesture.start);
         if (box.w < 3 || box.h < 3) return;
         // A dragged box keeps the size the reader drew; a clicked one follows its text.
-        void this.addTextAnnotation(gesture.page, gesture.kind, color, box, !dragged);
+        const pageEdit = PAGE_EDIT_BY_TOOL[this.options.currentTool()];
+        void this.addTextAnnotation(gesture.page, gesture.kind, color, box, !dragged, pageEdit === 'text' ? 'text' : undefined);
         return;
       }
       if (rect.w < 3 || rect.h < 3) return;
       // An arrow keeps its direction, so both corners are stored in order.
       const geometry = gesture.kind === 'arrow' ? { strokes: [[gesture.start, end]] } : { rect };
-      this.store.add({ page: gesture.page, kind: gesture.kind, color, ...geometry });
+      const pageEdit = PAGE_EDIT_BY_TOOL[this.options.currentTool()];
+      this.store.add({
+        page: gesture.page,
+        kind: gesture.kind,
+        ...(pageEdit === 'cover' ? { pageEdit: 'cover' as const, color: '#ffffff', strokeWidth: 0 } : { color }),
+        ...geometry,
+      });
       this.afterChange();
       this.options.onCreated();
       return;

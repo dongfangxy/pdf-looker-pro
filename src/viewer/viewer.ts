@@ -8,6 +8,7 @@
  * bounded on long documents.
  */
 import type { PdfDocument, PdfPage } from './pdf-document.js';
+import type { OptionalContentConfig } from 'pdfjs-dist/types/src/display/optional_content_config.js';
 import { baseSize, displaySize, releaseCanvas, renderPage, type Size } from './page-renderer.js';
 import { PageTextLayer } from './text-layer.js';
 
@@ -137,6 +138,8 @@ export class Viewer {
   private readonly cb: ViewerCallbacks;
 
   private doc: PdfDocument | null = null;
+  /** One config promise for UI and rendering; a new pdf.js config is mutable per call. */
+  private layerConfigPromise: Promise<OptionalContentConfig | undefined> | undefined;
   private slots: PageSlot[] = [];
   private readonly pageCache = new Map<number, PdfPage>();
 
@@ -198,6 +201,65 @@ export class Viewer {
     return this.slots.length;
   }
 
+  /** Returns the one mutable config shared by layer UI and page rendering. */
+  private async optionalContentConfig(): Promise<OptionalContentConfig | undefined> {
+    if (!this.doc) return undefined;
+    return this.layerConfigPromise;
+  }
+
+  /** Optional-content groups in display order, with their current visibility. */
+  async layerGroups(): Promise<Array<{ id: string; name: string; visible: boolean }>> {
+    if (!this.doc) return [];
+    try {
+      const config = await this.optionalContentConfig();
+      if (!config) return [];
+      const order = config.getOrder();
+      const groups: Array<{ id: string; name: string; visible: boolean }> = [];
+      const isVisible = (id: string): boolean => {
+        // `isVisible()` expects `{ type: 'OCG', id }`, but pdfjs-dist 6.2's
+        // getGroup() instance omits those fields and is therefore reported as an
+        // unknown type (always visible). Supply the stable id explicitly.
+        const group = config.getGroup(id) as { type?: string; id?: string } | null;
+        const query = group?.type && group.id ? group : { type: 'OCG', id };
+        return config.isVisible(query);
+      };
+      const visit = (nodes: unknown[]): void => {
+        for (const node of nodes) {
+          if (typeof node === 'string') {
+            const group = config.getGroup(node) as { name?: string } | null;
+            groups.push({ id: node, name: group?.name || node, visible: isVisible(node) });
+          } else if (Array.isArray(node)) {
+            visit(node);
+          } else if (node && typeof node === 'object') {
+            const entry = node as { id?: string; name?: string; kids?: unknown[] };
+            if (entry.id) {
+              groups.push({ id: entry.id, name: entry.name || entry.id, visible: isVisible(entry.id) });
+            }
+            if (entry.kids) visit(entry.kids);
+          }
+        }
+      };
+      visit(order as unknown[]);
+      return groups;
+    } catch {
+      return [];
+    }
+  }
+
+  async setLayerVisibility(id: string, visible: boolean): Promise<void> {
+    if (!this.doc) return;
+    const config = await this.optionalContentConfig();
+    if (!config) return;
+    config.setVisibility(id, visible);
+    for (const slot of this.slots) {
+      slot.rendered = false;
+      slot.renderedScale = -1;
+      slot.renderedRotation = -1;
+      if (!slot.rendering) this.enqueue(slot);
+    }
+    this.pump();
+  }
+
   get page(): number {
     return this.currentPage || 1;
   }
@@ -206,6 +268,7 @@ export class Viewer {
   async load(doc: PdfDocument, restore?: Partial<ViewerState> | null): Promise<void> {
     this.clear();
     this.doc = doc;
+    this.layerConfigPromise = doc.getOptionalContentConfig({ intent: 'display' }).catch(() => undefined);
 
     const total = doc.numPages;
     const fragment = document.createDocumentFragment();
@@ -302,6 +365,7 @@ export class Viewer {
     this.viewHistoryIndex = -1;
     this.pagesEl.replaceChildren();
     this.doc = null;
+    this.layerConfigPromise = undefined;
     this.currentPage = 0;
   }
 
@@ -567,7 +631,12 @@ export class Viewer {
       // set it; the property has to live on an ancestor of the layer.
       slot.element.style.setProperty('--scale-factor', String(scale));
 
-      const { viewport } = await renderPage(page, slot.canvas, { scale, rotation, dpr });
+      const { viewport } = await renderPage(page, slot.canvas, {
+        scale,
+        rotation,
+        dpr,
+        ...(this.layerConfigPromise ? { optionalContentConfigPromise: this.layerConfigPromise } : {}),
+      });
       slot.rendered = true;
       slot.renderedScale = scale;
       slot.renderedRotation = rotation;
@@ -911,17 +980,7 @@ export class Viewer {
    * The caller owns the returned canvas.
    */
   async renderPageBitmap(pageNumber: number, scale: number): Promise<HTMLCanvasElement> {
-    const page = await this.getPage(pageNumber);
-    const viewport = page.getViewport({ scale, rotation: this.rotation });
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(viewport.width));
-    canvas.height = Math.max(1, Math.round(viewport.height));
-    const ctx = canvas.getContext('2d', { alpha: false });
-    if (!ctx) throw new Error('2D canvas context unavailable');
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    await page.render({ canvas, viewport, transform: [1, 0, 0, 1, 0, 0] }).promise;
-    return canvas;
+    return renderDocumentPageBitmap(this.doc, pageNumber, scale, this.rotation);
   }
 
   /** Scales around a viewport point, keeping that point visually fixed. */
@@ -956,4 +1015,28 @@ export class Viewer {
   setPanningHint(enabled: boolean): void {
     this.scrollEl.classList.toggle('panning-enabled', enabled);
   }
+}
+
+/**
+ * Renders from a specific document proxy. OCR captures this at start so switching
+ * tabs cannot make an in-flight page come from the newly activated document.
+ */
+export async function renderDocumentPageBitmap(
+  doc: PdfDocument | null,
+  pageNumber: number,
+  scale: number,
+  rotation = 0,
+): Promise<HTMLCanvasElement> {
+  if (!doc) throw new Error('no document');
+  const page = await doc.getPage(pageNumber);
+  const viewport = page.getViewport({ scale, rotation });
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(viewport.width));
+  canvas.height = Math.max(1, Math.round(viewport.height));
+  const ctx = canvas.getContext('2d', { alpha: false });
+  if (!ctx) throw new Error('2D canvas context unavailable');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  await page.render({ canvas, viewport, transform: [1, 0, 0, 1, 0, 0] }).promise;
+  return canvas;
 }

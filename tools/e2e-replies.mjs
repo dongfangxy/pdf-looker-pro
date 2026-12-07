@@ -34,11 +34,23 @@ await page.goto(`${BASE}/?file=./fixtures/test.pdf&debug=p5`, { waitUntil: 'domc
 await page.waitForFunction(() => document.querySelectorAll('.page:not(.unrendered)').length > 0, { timeout: 30000 });
 await page.waitForTimeout(800);
 
-/** Answers the next window.prompt the page raises. */
-function answerPrompt(text) {
-  page.once('dialog', (dialog) => {
-    void dialog.accept(text);
+/** Answers either the legacy prompt or the application's Electron-safe modal. */
+async function answerReply(text) {
+  const legacy = new Promise((resolve) => {
+    const handler = (dialog) => {
+      page.off('dialog', handler);
+      void dialog.accept(text).then(resolve);
+    };
+    page.once('dialog', handler);
   });
+  await page.click('.annot-reply-add');
+  const modal = page.locator('.modal .prompt-input');
+  if (await modal.count()) {
+    await modal.fill(text);
+    await page.click('.modal .modal-confirm');
+  }
+  await Promise.race([legacy, page.waitForTimeout(300)]);
+  await page.waitForTimeout(400);
 }
 
 const written = () =>
@@ -67,9 +79,7 @@ console.log('\n=== 2. 面板里可以回复 ===');
   check('列表里有那一行批注', (await page.locator('.annot-row').count()) === 1);
   check('行上有回复按钮', (await page.locator('.annot-reply-add').count()) === 1);
 
-  answerPrompt('请把这一段再核对一下');
-  await page.click('.annot-reply-add');
-  await page.waitForTimeout(600);
+  await answerReply('请把这一段再核对一下');
 
   const shown = await page.evaluate(() => {
     const nodes = [...document.querySelectorAll('.annot-reply')];
@@ -88,9 +98,7 @@ console.log('\n=== 2. 面板里可以回复 ===');
 
 console.log('\n=== 3. 多条回复保持顺序 ===');
 {
-  answerPrompt('第二条');
-  await page.click('.annot-reply-add');
-  await page.waitForTimeout(600);
+  await answerReply('第二条');
   const stored = await page.evaluate(() => (window.__store().all[0]?.replies ?? []).map((r) => r.text));
   check('两条回复按先后排列', JSON.stringify(stored) === JSON.stringify(['请把这一段再核对一下', '第二条']), JSON.stringify(stored));
   check('面板显示两条', (await page.locator('.annot-reply').count()) === 2);

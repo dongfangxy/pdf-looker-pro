@@ -61,7 +61,11 @@ export interface PagePlan {
    * correctly before still draws correctly afterwards. `/Annots` is dropped in the same
    * step, because an annotation that also appears in the content draws twice.
    */
-  flatten?: { operators: string; needsFont: boolean };
+  flatten?: {
+    operators: string;
+    needsFont: boolean;
+    images?: Array<{ name: string; bytes: Uint8Array; width: number; height: number }>;
+  };
 }
 
 export interface RewriteResult {
@@ -293,6 +297,23 @@ async function pageObjectText(
       });
       entries.set('Resources', await resourcesWithFont(doc, entries.get('Resources') ?? source.resources, fontNumber));
     }
+    if (plan.flatten.images && plan.flatten.images.length > 0) {
+      const images = new Map<string, number>();
+      for (const image of plan.flatten.images) {
+        const imageNumber = allocate();
+        images.set(image.name, imageNumber);
+        const header = `${imageNumber} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${image.width} ` +
+          `/Height ${image.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 ` +
+          `/Filter /DCTDecode /Length ${image.bytes.length} >>\nstream\n`;
+        // Rewrite currently keeps appended objects as text; Latin-1 round-trips JPEG
+        // bytes exactly because every byte maps to one code unit.
+        let binary = header;
+        for (const byte of image.bytes) binary += String.fromCharCode(byte);
+        binary += '\nendstream\nendobj\n';
+        appended.push({ num: imageNumber, text: binary });
+      }
+      entries.set('Resources', await resourcesWithImages(doc, entries.get('Resources') ?? source.resources ?? undefined, images));
+    }
   }
 
   const rotation =
@@ -339,6 +360,20 @@ async function resourcesWithFont(
   const fontEntries = new Map<string, PdfValue>(fonts ? fonts.value : []);
   fontEntries.set('Helv', ref(fontNumber, 0));
   entries.set('Font', { kind: 'dict', value: fontEntries });
+  return { kind: 'dict', value: entries };
+}
+
+async function resourcesWithImages(
+  doc: PdfDocument,
+  value: PdfValue | undefined,
+  images: ReadonlyMap<string, number>,
+): Promise<PdfValue> {
+  const direct = await resolveDict(doc, value);
+  const entries = new Map<string, PdfValue>(direct ? direct.value : []);
+  const xobjects = await resolveDict(doc, entries.get('XObject'));
+  const xobjectEntries = new Map<string, PdfValue>(xobjects ? xobjects.value : []);
+  for (const [name, number] of images) xobjectEntries.set(name, ref(number, 0));
+  entries.set('XObject', { kind: 'dict', value: xobjectEntries });
   return { kind: 'dict', value: entries };
 }
 

@@ -17,6 +17,14 @@ export interface ExternalHit {
   after: string;
 }
 
+export interface ExtraSearchHit {
+  id: string;
+  page: number;
+  source: 'annotation' | 'bookmark';
+  label: string;
+  detail: string;
+}
+
 export interface SavedSearchView {
   id: string;
   name: string;
@@ -45,6 +53,12 @@ export interface SearchResultsOptions {
 
   /** "3 matches on 2 pages". */
   summaryText(matches: number, pages: number): string;
+  /** Optional annotation/bookmark hits. */
+  extraHits?(): ExtraSearchHit[];
+  onSelectExtra?(hit: ExtraSearchHit): void;
+  extraSummary?(count: number): string;
+  stopLabel?(): string;
+  onStopSearch?(): void;
 }
 
 /** Characters of context kept on each side of a match. */
@@ -58,9 +72,14 @@ export class SearchResults {
   /** Hits from a folder search, which replace the in-document list while shown. */
   private external: ExternalHit[] | null = null;
   private externalNote = '';
+  private searching = false;
   private saved: SavedSearchView[] = [];
   private readonly onActivate = (event: MouseEvent): void => {
     const target = event.target as HTMLElement | null;
+    if (target?.closest('[data-action="stop-folder-search"]')) {
+      this.options.onStopSearch?.();
+      return;
+    }
     const saved = target?.closest<HTMLElement>('[data-saved-id]');
     if (saved) {
       const id = saved.dataset['savedId'];
@@ -75,6 +94,12 @@ export class SearchResults {
       const path = external.dataset['filePath'];
       const page = Number(external.dataset['filePage'] ?? '1');
       if (path && Number.isFinite(page)) this.options.onOpenExternal?.(path, page);
+      return;
+    }
+    const extra = target?.closest<HTMLElement>('[data-extra-id]');
+    if (extra) {
+      const hit = this.options.extraHits?.().find((item) => item.id === extra.dataset['extraId']);
+      if (hit) this.options.onSelectExtra?.(hit);
       return;
     }
     const row = target?.closest<HTMLElement>('[data-hit-index]');
@@ -98,6 +123,11 @@ export class SearchResults {
     this.render();
   }
 
+  setSearching(searching: boolean): void {
+    this.searching = searching;
+    this.render();
+  }
+
   /** Replaces the saved-search list shown above the results. */
   setSaved(items: readonly SavedSearchView[]): void {
     this.saved = [...items];
@@ -114,6 +144,14 @@ export class SearchResults {
 
   render(): void {
     this.host.replaceChildren();
+    if (this.searching) {
+      const stop = document.createElement('button');
+      stop.type = 'button';
+      stop.className = 'btn search-stop';
+      stop.dataset['action'] = 'stop-folder-search';
+      stop.textContent = this.options.stopLabel?.() ?? 'Stop search';
+      this.host.appendChild(stop);
+    }
     this.renderSaved();
     if (this.external !== null) {
       this.renderExternal();
@@ -128,7 +166,8 @@ export class SearchResults {
     }
 
     const matches = this.find.matches;
-    if (matches.length === 0) {
+    const extras = this.options.extraHits?.() ?? [];
+    if (matches.length === 0 && extras.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'search-idle';
       empty.textContent = this.options.emptyText();
@@ -144,10 +183,32 @@ export class SearchResults {
       else byPage.set(hit.page, [{ hit, index }]);
     });
 
-    const summary = document.createElement('div');
-    summary.className = 'search-summary';
-    summary.textContent = this.options.summaryText(matches.length, byPage.size);
-    this.host.appendChild(summary);
+    if (matches.length > 0) {
+      const summary = document.createElement('div');
+      summary.className = 'search-summary';
+      summary.textContent = this.options.summaryText(matches.length, byPage.size);
+      this.host.appendChild(summary);
+    }
+    if (extras.length > 0) {
+      const extraSummary = document.createElement('div');
+      extraSummary.className = 'search-summary';
+      extraSummary.textContent = this.options.extraSummary?.(extras.length) ?? `Annotations / bookmarks: ${extras.length}`;
+      this.host.appendChild(extraSummary);
+      for (const hit of extras) {
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.className = 'search-hit search-extra-hit';
+        row.dataset['extraId'] = hit.id;
+        const source = document.createElement('span');
+        source.className = 'search-file-page';
+        source.textContent = hit.source === 'annotation' ? '批注' : '书签';
+        const text = document.createElement('span');
+        text.className = 'search-context';
+        text.textContent = `p${hit.page} · ${hit.label}${hit.detail ? ` — ${hit.detail}` : ''}`;
+        row.append(source, text);
+        this.host.appendChild(row);
+      }
+    }
 
     for (const page of [...byPage.keys()].sort((a, b) => a - b)) {
       const entries = byPage.get(page) ?? [];

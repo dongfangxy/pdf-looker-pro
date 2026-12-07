@@ -39,7 +39,16 @@ export type ToolName =
   | 'callout'
   | 'measure-distance'
   | 'measure-perimeter'
-  | 'measure-area';
+  | 'measure-area'
+  | 'polygon'
+  | 'polyline'
+  | 'cloud'
+  | 'measure-free-area'
+  | 'measure-free-perimeter'
+  | 'image-stamp'
+  | 'edit-cover'
+  | 'edit-text'
+  | 'edit-image';
 
 /** Tools that need the text layer to accept pointer input. */
 // Derived from the markup kinds rather than listed again: a hand-kept second list is how

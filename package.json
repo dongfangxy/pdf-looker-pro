@@ -1,6 +1,6 @@
 {
   "name": "pdfreader",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "private": true,
   "type": "module",
   "description": "A self-authored desktop PDF reader with annotations, measurement tools and a customisable toolbar.",
@@ -10,10 +10,11 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --port 4173",
     "typecheck": "tsc --noEmit",
-    "fixtures": "node tools/make-fixture.mjs 24 public/fixtures/test.pdf --outline && node tools/make-fixture.mjs 200 public/fixtures/large.pdf && node tools/make-form-fixture.mjs",
+    "fixtures": "node tools/make-fixture.mjs 24 public/fixtures/test.pdf --outline && node tools/make-fixture.mjs 200 public/fixtures/large.pdf && node tools/make-form-fixture.mjs && node tools/make-layers-fixture.mjs",
     "font": "node tools/make-font.mjs assets-src/ui-sans.ttf",
     "font:check": "node tools/validate-font.mjs assets-src/ui-sans.ttf && node tools/test-font.mjs",
     "resources": "node tools/pack-resources.mjs",
+    "ocr:assets": "node tools/prepare-ocr-assets.mjs",
     "icon": "node tools/make-icon.mjs",
     "assets": "npm run font && npm run resources && npm run icon",
     "test:container": "node tools/test-container.mjs",
@@ -24,7 +25,7 @@
     "e2e:p5": "node tools/e2e-p5.mjs",
     "e2e:desktop": "node tools/e2e-desktop.mjs",
     "package": "npm run build && electron-builder --win portable",
-    "test": "node tools/test-container.mjs && node tools/test-font.mjs && node tools/e2e.mjs && node tools/e2e-i18n.mjs && node tools/e2e-resources.mjs && node tools/e2e-p5.mjs && node tools/e2e-settings.mjs && node tools/e2e-ux.mjs && node tools/e2e-tabs.mjs && node tools/e2e-styles.mjs && node tools/e2e-pdfwrite.mjs && node tools/e2e-pdfroundtrip.mjs && node tools/e2e-viewmodes.mjs && node tools/e2e-print-loupe.mjs && node tools/e2e-rewrite.mjs && node tools/e2e-pageops.mjs && node tools/e2e-newdoc.mjs && node tools/e2e-flatten.mjs && node tools/e2e-author.mjs && node tools/e2e-stamp.mjs && node tools/e2e-replies.mjs && node tools/e2e-summary.mjs && node tools/e2e-search.mjs && node tools/e2e-savedsearch.mjs && node tools/e2e-replace.mjs && node tools/e2e-merge.mjs && node tools/e2e-fields.mjs && node tools/e2e-save-reopen.mjs",
+    "test": "node tools/test-container.mjs && node tools/test-desktop-ipc.mjs && node tools/test-font.mjs && node tools/e2e.mjs && node tools/e2e-i18n.mjs && node tools/e2e-resources.mjs && node tools/e2e-p5.mjs && node tools/e2e-settings.mjs && node tools/e2e-ux.mjs && node tools/e2e-tabs.mjs && node tools/e2e-session-safety.mjs && node tools/e2e-session-race.mjs && node tools/e2e-styles.mjs && node tools/e2e-pdfwrite.mjs && node tools/e2e-pdfroundtrip.mjs && node tools/e2e-viewmodes.mjs && node tools/e2e-print-loupe.mjs && node tools/e2e-rewrite.mjs && node tools/e2e-pageops.mjs && node tools/e2e-newdoc.mjs && node tools/e2e-flatten.mjs && node tools/e2e-author.mjs && node tools/e2e-stamp.mjs && node tools/e2e-page-edits.mjs && node tools/e2e-polygons.mjs && node tools/e2e-free-measure-image.mjs && node tools/e2e-attachments.mjs && node tools/e2e-layers.mjs && node tools/e2e-saveas-metadata.mjs && node tools/e2e-form-fdf.mjs && node tools/e2e-ocr.mjs && node tools/e2e-signatures.mjs && node tools/e2e-replies.mjs && node tools/e2e-summary.mjs && node tools/e2e-search.mjs && node tools/e2e-savedsearch.mjs && node tools/e2e-replace.mjs && node tools/e2e-merge.mjs && node tools/e2e-fields.mjs && node tools/e2e-form-fill.mjs && node tools/e2e-save-reopen.mjs && node tools/e2e-encrypted.mjs",
     "test:desktop": "node tools/e2e-electron.mjs && node tools/e2e-desktop.mjs && node tools/e2e-save.mjs",
     "pack": "npm run build && electron-builder --win portable",
     "screenshot": "node tools/shoot-readme.mjs",
@@ -38,6 +39,7 @@
     },
     "files": [
       "dist/**/*",
+      "!dist/fixtures/**/*",
       "electron/**/*",
       "package.json"
     ],
@@ -60,11 +62,14 @@
     ]
   },
   "dependencies": {
-    "pdfjs-dist": "^5.4.149"
+    "asn1js": "3.1.0",
+    "pdfjs-dist": "6.2.108",
+    "pkijs": "3.4.3",
+    "tesseract.js": "7.0.0"
   },
   "devDependencies": {
-    "electron": "^44.8.0",
-    "electron-builder": "^26.15.3",
+    "electron": "44.12.1",
+    "electron-builder": "26.18.1",
     "playwright": "^1.64.1",
     "typescript": "^5.9.3",
     "vite": "^7.1.7"

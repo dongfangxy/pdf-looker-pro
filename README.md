@@ -5,10 +5,10 @@
 [简体中文](README.zh-CN.md) · English
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-2.0.0-green.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-3.0.0-green.svg)](CHANGELOG.md)
 [![Platform](https://img.shields.io/badge/platform-Windows-0078d4.svg)](#download)
 [![Electron](https://img.shields.io/badge/Electron-44-47848f.svg)](https://www.electronjs.org/)
-[![pdf.js](https://img.shields.io/badge/pdf.js-5.7-orange.svg)](https://mozilla.github.io/pdf.js/)
+[![pdf.js](https://img.shields.io/badge/pdf.js-6.2-orange.svg)](https://mozilla.github.io/pdf.js/)
 
 ![PDF Looker Pro](docs/screenshots/main.png)
 
@@ -47,9 +47,10 @@ use for reading and marking up papers.
 
 ### Annotating
 
-- **Eleven annotation types** — highlight, underline, strikeout, freehand ink, sticky
-  note, rectangle, ellipse, arrow, text box, callout, and replace text — which strikes
-  out a selection and carries the substitute as its comment
+- **Everyday annotation types** — highlight, underline, strikeout, replace text,
+  freehand ink, sticky note, rectangle, ellipse, arrow, text box, callout, standard
+  stamps, custom image stamps, polygons, polylines and clouds. Polygon/polyline/cloud
+  points can be edited individually, and marks can be written to and read back from the PDF
 - **Select without switching tools** — clicking an existing annotation selects it under any
   tool, and the toolbar returns to the pointer after you create one
 - **Drag to move**, with a visible selection frame and a corner grip
@@ -63,15 +64,23 @@ use for reading and marking up papers.
 - **Six standard stamps** — approved, confidential, draft, reviewed, void, final —
   written as `/Stamp` with the name other readers recognise
 - **Replies**, written as `/IRT` annotations so other readers show the thread
-- **Form fields highlighted** — the document's `/Widget` rectangles are tinted, so a
-  reader can see where a form asks for input (this reader does not fill them)
+- **AcroForm filling** — text, checkbox, radio, combo and list fields can be edited,
+  reset and round-tripped through JSON; field highlighting remains optional
 - **A named author** on every annotation, written as `/T`
 - **Flatten** annotations into the page, or **summarise** the annotated pages
 
+### Manageable page edits as standard annotations
+
+- **White cover, page text and page image** commands in the **Annotate** menu produce standard `Square`, `FreeText` and `Stamp` annotations. After saving and reopening they remain selectable, movable, resizable, deletable and undoable
+- Chinese page text is stored as real Unicode text and can be edited again by double-clicking in this reader. An Apache-2.0 Droid Sans Fallback font and ToUnicode map are embedded; other readers see standard annotation structures, although their exact FreeText editing UI depends on their own implementation
+- Saves reuse the existing annotation replacement and de-duplication path instead of stacking new content layers. Page deletion, reordering, copy/paste and merging move them with their pages
+- The first page-text save embeds the complete Chinese font (about 3.94 MB). Later saves and whole-document rewrites reuse that font object without embedding it again
+- **A white cover is only a visual mask; it does not remove underlying text, vectors or images and is not redaction.** Page text belongs to annotation `/Contents`, not to the original page body's ordinary text-selection/search results
+
 ### Measuring
 
-- **Distance**, **perimeter** and **area**, drawn on the page with the value beside them
-- Millimetres, centimetres, inches or points
+- **Distance**, rectangular perimeter/area, and **free-form polyline perimeter / polygon area**, drawn on the page with the value beside them
+- Free-form measurements support point editing and PDF round trips; millimetres, centimetres, inches or points
 - Honours each page's `/UserUnit`, so large-format drawings measure correctly
 
 ### Everything else
@@ -81,7 +90,12 @@ use for reading and marking up papers.
   the file, so the original bytes are untouched and other readers see the markup
 - **Existing PDF annotations are read back** when you open a file that has them
 - **Export** the current page as an image, or annotations as JSON or `.arpk`
-- **Native menu, recent files and window geometry**, restored between launches
+- **Save as** a new PDF location; edit document title, author, subject and keywords in Properties and persist them with the PDF
+- **Form-data exchange** through JSON plus XFDF and conventional FDF name/value records
+- **Offline OCR** for selected page ranges, rendered at about 216 DPI and recognised locally in English or Simplified Chinese + English. Copy the text or export it as UTF-8. The worker, WASM core and language data ship with the app; no cloud OCR is used. Results are not written back into the PDF and no original text layer is reconstructed
+- **Digital-signature verification** — inspect signature fields, reason, time, ByteRange, revision data and certificate subject/issuer/serial/validity; verify the `adbe.pkcs7.detached` CMS SignedData signature and message digest over the signed bytes, and report separately whether the range ends exactly at the current end of file. Other SubFilters, multiple SignerInfos, missing certificates and unsupported algorithms are marked unverifiable rather than reported as tampering; only a digest mismatch or a false signature value is a cryptographic failure. **No trusted-root chain building, CRL/OCSP revocation or signing is provided**
+- **Native menus grouped into File, Edit, View, Pages, Tools, Annotate, Forms & recognition, Document and Help**, instead of piling page operations and recognition tools into File. The More menu provides the same commands alongside toolbar customisation
+- **Recent files and window geometry**, restored between launches
 
 ### The document
 
@@ -102,12 +116,14 @@ It is a portable build: no installer, no registry entries, just run it.
 
 > ### A note on the download size
 >
-> The portable build is around **108 MB**. That is almost entirely the Electron runtime,
-> not this project — the application's own code and assets come to well under 1 MB.
+> The current portable build is around **128 MiB (134 MB)**. Most of that is still the
+> Electron runtime; the UI bundle is about 1.2 MB, while the bundled OCR models, worker
+> and WASM core take about 23 MB uncompressed and add roughly 11 MB to the compressed
+> portable download.
 >
-> Shrinking it is still on the roadmap: a lighter packaging path and a trimmed runtime
-> should cut this substantially. See [Release notes for 2.0.0](docs/RELEASE-2.0.0.md)
-> for what changed in this version, and [1.0.0](docs/RELEASE-1.0.0.md) for the original
+> Shrinking the base remains on the roadmap: a lighter packaging path and a trimmed
+> runtime should help, and optional on-demand OCR language downloads could reduce the
+> package further. See [Release notes for 2.0.0](docs/RELEASE-2.0.0.md) for earlier
 > analysis of the download size.
 
 ## Getting started
@@ -124,8 +140,9 @@ git clone https://github.com/dongfangxy/pdf-looker-pro.git
 cd pdf-looker-pro
 npm install
 npm run fixtures     # generates the test PDFs used by the test suites
-npm run dev          # Vite dev server for the renderer
-npm run desktop      # Electron shell around the dev server
+npm run dev          # browser renderer debugging at http://127.0.0.1:5173
+npm run build        # produce dist/, which the Electron shell loads
+npm run electron     # launch the desktop shell
 ```
 
 ### Build
@@ -157,13 +174,27 @@ npm run test:desktop # the packaged application
 | `e2e-settings` | settings, themes, wheel zoom |
 | `e2e-ux` | toolbar, selection, in-place editing |
 | `e2e-tabs` | multi-document tabs |
+| `e2e-session-safety` | tab switching, empty annotation saves, three-way close and session isolation |
+| `e2e-session-race` | switching tabs during async page operations |
+| `e2e-encrypted` | encrypted-PDF password retry, direct-write refusal and image-only copy (temporary sample required) |
+| `e2e-free-measure-image` | free-form perimeter/area measurement and image-stamp drawing/PDF round trips |
+| `e2e-attachments` | attachment add/replace/delete, saving and real reopen |
+| `e2e-layers` | layer toggles, pdf.js compatibility and per-document persistence |
 | `e2e-styles` | style presets |
 | `e2e-pdfwrite` | writing annotations into the PDF, verified by reading it back with pdf.js |
 | `e2e-pdfroundtrip` | annotate, save, re-open, and find everything intact |
-| `e2e-electron` | the packaged desktop shell |
+| `e2e-stamp` | standard-stamp placement, `✕` deletion/undo, PDF writing, read-back and flattening |
+| `e2e-page-edits` | standard cover/text/image annotations, editing and deletion after reopen, Unicode font embedding, save de-duplication, pixels and page-tree rewrites |
+| `e2e-polygons` | polygon/polyline/cloud drawing, vertex editing and PDF round trips |
+| `e2e-form-fill` | AcroForm filling, saving and reopening |
+| `e2e-form-fdf` | XFDF/FDF codecs, real file import and XFDF download |
+| `e2e-ocr` | Real offline OCR: English, Chinese when SimHei is available, no external requests and text export; fixtures generated on demand |
+| `e2e-signatures` | Real CMS signature/digest verification, certificate parsing, whole-file ByteRange coverage and tamper detection; skips if the sample is absent |
+| `e2e-saveas-metadata` | Save As, `/Info` metadata writes and Unicode reopen |
+| `e2e-electron` | the packaged desktop shell, plus real OCR/CMS checks over `app://` when those samples exist |
 | `e2e-desktop` | native menus, recents, window state |
 
-**409 assertions, 0 failures.**
+Use the actual output of `npm test` and `npm run test:desktop` as the current result. Coverage includes independent PDF read-back, real browser interactions, session-safety regressions and isolated desktop IPC fault injection.
 
 ## Project layout
 
@@ -199,17 +230,19 @@ behind it.
 
 Stated plainly, because a reader that hides its gaps is hard to trust:
 
-- **Written annotations are not encrypted.** A PDF that is itself encrypted is
-  refused rather than written to, because the security handler is not implemented.
+- **Encrypted sources are never overwritten.** Password-protected standard PDFs can be
+  read, and an image-only unencrypted copy can be exported; the encrypted original is preserved.
+  The rebuilt copy has JPEG page images but no text layer, forms, links or attachments.
 - **Text in a text box is preserved but may render with a substitute font** in other
   readers. The text is stored in full; the box asks for Helvetica, and a viewer that
   cannot find a glyph falls back. This reader always shows it correctly.
 - **An incremental update grows the file.** Saving the same document repeatedly
   appends another section each time; a PDF optimiser will compact it again.
 - **Windows portable build only.** There is no installer and no signed build.
-- **Measurement covers two-point distance and rectangular perimeter/area.** Polyline
-  measurement of irregular shapes is not implemented.
-- **No forms, digital signatures or OCR.**
+- **Common AcroForm text, checkbox, radio, combo and list fields can be filled, reset and round-tripped through JSON.** XFA and dynamic JavaScript are not executed. Digital signatures are displayed and cryptographically verified at the CMS level only; signing, trusted-chain building and CRL/OCSP revocation checks are not provided. OCR produces copyable/exportable text only; it does not write a text layer back into the PDF or reconstruct the original one.
+- **Password-protected standard PDFs can be opened for reading.** Annotation, form and page edits cannot be written back to an encrypted source. An image-only unencrypted copy can be exported, but it deliberately has no text layer, forms, links, bookmarks or attachments; use another tool for a lossless decrypted copy. Complex security handlers may still be unsupported.
+- Attachments can be listed, added, replaced by name, removed and exported. Add/remove operations are written to the document name tree when the PDF is saved and do not touch the source before then. Optional-content visibility is toggled and persisted per document on this machine; reading bookmarks are also stored locally.
+- Pages can be copied, pasted, extracted, reordered, merged and exported as PNG/JPEG/text. White covers, page text and images are saved as manageable standard annotations, but existing page objects still cannot be directly edited or removed like a layout editor's. Older `PLPE` edits already flattened into page content cannot be reconstructed automatically as annotations.
 - Only the ASCII/Latin and CJK ranges the bundled font covers are guaranteed; the font
   carries no hinting or kerning.
 
@@ -223,10 +256,13 @@ the verification suites before opening a pull request.
 [MIT](LICENSE) © Paolu
 
 Third-party components are used under their own licences: [pdf.js](https://mozilla.github.io/pdf.js/)
-(Apache-2.0), [Electron](https://www.electronjs.org/) (MIT), [Vite](https://vite.dev/) (MIT)
-and [TypeScript](https://www.typescriptlang.org/) (Apache-2.0). No third-party artwork,
-fonts or interface strings are included — the icons and the bundled font were produced for
-this project.
+(Apache-2.0), [Electron](https://www.electronjs.org/) (MIT), [Vite](https://vite.dev/) (MIT),
+[TypeScript](https://www.typescriptlang.org/) (Apache-2.0),
+[Tesseract.js](https://github.com/naptha/tesseract.js) and the Tesseract WASM core (Apache-2.0),
+and [Pki.js](https://github.com/PeculiarVentures/PKI.js) / ASN.1.js (BSD-3-Clause).
+The bundled English and Simplified Chinese OCR models come from Tesseract `tessdata_fast`;
+their licence texts are under `public/ocr/`. No third-party artwork, fonts or interface
+strings are included — the icons and the bundled UI font were produced for this project.
 
 ## Contact
 

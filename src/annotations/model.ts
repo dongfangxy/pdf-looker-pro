@@ -37,6 +37,13 @@ export const ANNOT_KINDS = [
   'measure-perimeter',
   'measure-area',
   'stamp',
+  /** Closed free-form polygon / open polyline / cloud-headed closed polygon. */
+  'polygon',
+  'polyline',
+  'cloud',
+  'measure-free-area',
+  'measure-free-perimeter',
+  'image-stamp',
 ] as const;
 export type AnnotKind = (typeof ANNOT_KINDS)[number];
 
@@ -133,10 +140,18 @@ export interface AnnotPoint {
   y: number;
 }
 
+export type PageEditKind = 'cover' | 'text' | 'image';
+
+export function isPageEditKind(value: unknown): value is PageEditKind {
+  return value === 'cover' || value === 'text' || value === 'image';
+}
+
 export interface Annotation {
   id: string;
   page: number;
   kind: AnnotKind;
+  /** Distinguishes page-decoration presets from ordinary markup of the same PDF subtype. */
+  pageEdit?: PageEditKind | undefined;
   color: string;
   createdAt: number;
   updatedAt: number;
@@ -153,6 +168,8 @@ export interface Annotation {
   note?: string;
   /** Which standard stamp this is, for `stamp` annotations. */
   stampId?: StampId | undefined;
+  /** JPEG image data and pixel size for `image-stamp` annotations. */
+  image?: { bytes: Uint8Array; width: number; height: number } | undefined;
   /** Replies in the annotation's thread, oldest first. */
   replies?: AnnotReply[] | undefined;
   /**
@@ -190,6 +207,12 @@ export const DEFAULT_COLORS: Record<AnnotKind, string> = {
   'measure-area': '#1f9d55',
   // Red, because a replacement is a correction rather than a comment.
   replace: '#c0392b',
+  polygon: '#2f6bd8',
+  polyline: '#2f6bd8',
+  cloud: '#f0b429',
+  'measure-free-area': '#1f9d55',
+  'measure-free-perimeter': '#2f6bd8',
+  'image-stamp': '#2f6bd8',
 };
 
 /** Palette offered in the annotation toolbar. */
@@ -343,6 +366,7 @@ export class AnnotationStore {
       createdAt: now,
       updatedAt: now,
       author: annotation.author || this.defaultAuthor,
+      ...(annotation.pageEdit !== undefined ? { pageEdit: annotation.pageEdit } : {}),
       ...(annotation.rects ? { rects: annotation.rects } : {}),
       ...(annotation.text !== undefined ? { text: annotation.text } : {}),
       ...(annotation.strokes ? { strokes: annotation.strokes } : {}),
@@ -355,6 +379,7 @@ export class AnnotationStore {
         ...(annotation.strokeDash !== undefined ? { strokeDash: annotation.strokeDash } : {}),
         ...(annotation.autoFit !== undefined ? { autoFit: annotation.autoFit } : {}),
         ...(annotation.stampId !== undefined ? { stampId: annotation.stampId } : {}),
+        ...(annotation.image !== undefined ? { image: annotation.image } : {}),
         ...(annotation.replies && annotation.replies.length > 0 ? { replies: annotation.replies } : {}),
     };
     this.items.push(full);
@@ -464,13 +489,28 @@ export class AnnotationStore {
         for (const p of stroke) {
           if (Math.abs(p.x - point.x) < 6 && Math.abs(p.y - point.y) < 6) return item;
         }
+        // A polygon is easy to hit inside; an open polyline and an arrow need a
+        // distance-to-segment test because their only painted pixels are the stroke.
+        const closed = item.kind === 'polygon' || item.kind === 'cloud' || item.kind === 'measure-area';
+        if (closed && stroke.length >= 3 && pointInPolygon(point, stroke)) return item;
+        const segmentCount = closed ? stroke.length : stroke.length - 1;
+        for (let i = 0; i < segmentCount; i++) {
+          const a = stroke[i]!;
+          const b = stroke[(i + 1) % stroke.length]!;
+          if (distanceToSegment(point, a, b) <= 5) return item;
+        }
       }
     }
     return null;
   }
 
   toJSON(): { version: number; annotations: Annotation[] } {
-    return { version: 1, annotations: this.items.map((a) => ({ ...a })) };
+    return {
+      version: 1,
+      annotations: this.items.map((a) => a.image
+        ? { ...a, image: { width: a.image.width, height: a.image.height, bytes: a.image.bytes.slice() } }
+        : { ...a }),
+    };
   }
 
   /** Counts per kind, for the panel summary. */
@@ -479,6 +519,27 @@ export class AnnotationStore {
     for (const item of this.items) out[item.kind] += 1;
     return out;
   }
+}
+
+function distanceToSegment(point: AnnotPoint, a: AnnotPoint, b: AnnotPoint): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const lengthSquared = dx * dx + dy * dy;
+  if (lengthSquared === 0) return Math.hypot(point.x - a.x, point.y - a.y);
+  const t = Math.max(0, Math.min(1, ((point.x - a.x) * dx + (point.y - a.y) * dy) / lengthSquared));
+  return Math.hypot(point.x - (a.x + t * dx), point.y - (a.y + t * dy));
+}
+
+function pointInPolygon(point: AnnotPoint, vertices: readonly AnnotPoint[]): boolean {
+  let inside = false;
+  for (let i = 0, j = vertices.length - 1; i < vertices.length; j = i++) {
+    const a = vertices[i]!;
+    const b = vertices[j]!;
+    const crosses = (a.y > point.y) !== (b.y > point.y)
+      && point.x < ((b.x - a.x) * (point.y - a.y)) / (b.y - a.y) + a.x;
+    if (crosses) inside = !inside;
+  }
+  return inside;
 }
 
 // --------------------------------------------------------------- validation
@@ -553,6 +614,22 @@ export function parseAnnotations(input: unknown, pageCount?: number): Validation
       return;
     }
 
+    let image: Annotation['image'] | undefined;
+    if (kind === 'image-stamp' && a['image'] && typeof a['image'] === 'object') {
+      const raw = a['image'] as Record<string, unknown>;
+      const data = raw['bytes'] ?? raw['data'];
+      const values = data instanceof Uint8Array ? data : Array.isArray(data) ? data : null;
+      const width = raw['width'];
+      const height = raw['height'];
+      if (values && values.length > 0 && isFiniteNumber(width) && isFiniteNumber(height) && width > 0 && height > 0) {
+        image = { bytes: Uint8Array.from(values), width, height };
+      }
+    }
+    if (kind === 'image-stamp' && !image) {
+      issues.push(`${path} 图片图章缺少有效 JPEG 数据`);
+      return;
+    }
+
     const id = typeof a['id'] === 'string' && a['id'].length > 0 ? a['id'] : newId();
     const now = Date.now();
     items.push({
@@ -564,6 +641,7 @@ export function parseAnnotations(input: unknown, pageCount?: number): Validation
       updatedAt: isFiniteNumber(a['updatedAt']) ? a['updatedAt'] : now,
       author: typeof a['author'] === 'string' ? a['author'] : 'unknown',
     stampId: isStampId(a['stampId']) ? a['stampId'] : undefined,
+    pageEdit: isPageEditKind(a['pageEdit']) ? a['pageEdit'] : undefined,
     replies: parseReplies(a['replies']),
       ...(rects ? { rects } : {}),
       ...(typeof a['text'] === 'string' ? { text: a['text'] } : {}),
@@ -574,6 +652,7 @@ export function parseAnnotations(input: unknown, pageCount?: number): Validation
       ...(isFiniteNumber(a['strokeWidth']) && a['strokeWidth'] > 0 ? { strokeWidth: a['strokeWidth'] } : {}),
       ...(a['strokeDash'] === true ? { strokeDash: true } : {}),
       ...(a['autoFit'] === false ? { autoFit: false } : {}),
+      ...(image ? { image } : {}),
     });
   });
 

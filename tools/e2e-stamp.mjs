@@ -94,6 +94,33 @@ console.log('\n=== 1. 放置图章 ===');
   check('落在第 1 页', item.page === 1, `${item.page}`);
 }
 
+console.log('\n=== 1b. 选中后的 ✕ 删除图章并恢复 ===');
+{
+  // Annotation visuals are pointer-event transparent; the scroll container performs
+  // hit-testing in the capture phase. The newly created stamp stays selected.
+  await page.waitForSelector('.annot-selbar-btn[data-action="delete"]', { timeout: 5000 });
+  await page.locator('.annot-selbar-btn[data-action="delete"]').click();
+  await page.waitForTimeout(400);
+  const remaining = await page.evaluate(() => ({
+    count: window.__store().count,
+    nodes: document.querySelectorAll('.annot-stamp').length,
+  }));
+  check('点击图章 ✕ 后删除批注', remaining.count === 0 && remaining.nodes === 0, JSON.stringify(remaining));
+
+  // Put the same stamp back for the rendering/PDF round-trip checks below.
+  if (remaining.count === 0) {
+    await page.keyboard.press('Control+z');
+    await page.waitForTimeout(500);
+  } else {
+    await page.evaluate(() => { window.__store().remove(window.__store().all[0].id); });
+    await runCommand(CMD.stamp);
+    const point = await pagePoint();
+    await page.mouse.click(point.x, point.y);
+    await page.waitForTimeout(500);
+  }
+  check('删除后可撤销恢复图章', (await page.evaluate(() => window.__store().count)) === 1);
+}
+
 console.log('\n=== 2. 画面上是一个图章 ===');
 {
   const shape = await page.evaluate(() => {

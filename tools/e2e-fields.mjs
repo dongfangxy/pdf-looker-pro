@@ -94,17 +94,15 @@ console.log('\n=== 4. 可以在设置里关掉 ===');
   await page.waitForTimeout(400);
 
   const found = await page.evaluate(() => {
-    const rows = [...document.querySelectorAll('.modal-settings .settings-row')];
-    const row = rows.find((el) => /高亮表单字段/.test(el.textContent ?? ''));
-    return row ? { content: row.textContent, checked: !!row.querySelector('input[type="checkbox"]')?.checked } : null;
+    const input = document.querySelector('.modal-settings [data-key="highlightFields"]');
+    const row = input?.closest('.settings-row');
+    return row ? { content: row.textContent, checked: !!input?.checked } : null;
   });
   check('设置里有这一项', found !== null, found?.content?.slice(0, 20));
   check('默认是开启的', found?.checked === true, `${found?.checked}`);
 
   await page.evaluate(() => {
-    const rows = [...document.querySelectorAll('.modal-settings .settings-row')];
-    const row = rows.find((el) => /高亮表单字段/.test(el.textContent ?? ''));
-    row?.querySelector('input[type="checkbox"]')?.click();
+    document.querySelector('.modal-settings [data-key="highlightFields"]')?.click();
   });
   await page.waitForTimeout(300);
   await page.click('.modal .primary');
@@ -130,9 +128,7 @@ console.log('\n=== 5. 设置会记住，重新打开仍然关闭 ===');
   await page.waitForSelector('.modal-settings', { timeout: 5000 });
   await page.waitForTimeout(400);
   await page.evaluate(() => {
-    const rows = [...document.querySelectorAll('.modal-settings .settings-row')];
-    const row = rows.find((el) => /高亮表单字段/.test(el.textContent ?? ''));
-    row?.querySelector('input[type="checkbox"]')?.click();
+    document.querySelector('.modal-settings [data-key="highlightFields"]')?.click();
   });
   await page.click('.modal .primary');
   await page.waitForTimeout(1200);

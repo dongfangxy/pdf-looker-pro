@@ -25,8 +25,7 @@ function check(name, ok, detail = '') {
 
 const browser = await chromium.launch({ executablePath: EDGE, headless: true });
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
-// Closing a tab that holds unsaved annotations asks for confirmation first.
-page.on('dialog', (dialog) => void dialog.accept());
+// Closing a dirty tab uses the application's three-way unsaved-changes dialog.
 
 const pageErrors = [];
 page.on('pageerror', (e) => pageErrors.push(String(e)));
@@ -123,12 +122,18 @@ console.log('\n=== 4. 批注按标签隔离 ===');
 console.log('\n=== 5. 标签的关闭 ===');
 {
   await page.locator('.doc-tab').nth(1).locator('.doc-tab-close').click();
+  if (await page.locator('.modal-footer-three').count()) {
+    await page.click('.modal-footer-three .modal-discard');
+  }
   await page.waitForTimeout(1400);
   check('关闭第二个标签后只剩一个', (await page.locator('.doc-tab').count()) === 1, (await tabs()).join(' | '));
   check('剩余的是文档1', (await activeTab()).includes('24 pages'), await activeTab());
   check('文档1 的批注未受影响', (await page.evaluate(() => window.__store().count)) === 1);
 
   await page.locator('.doc-tab').first().locator('.doc-tab-close').click();
+  if (await page.locator('.modal-footer-three').count()) {
+    await page.click('.modal-footer-three .modal-discard');
+  }
   await page.waitForTimeout(1400);
   check('关闭最后一个标签后留下空标签', (await page.locator('.doc-tab').count()) === 1);
   const empty = await page.evaluate(() => ({

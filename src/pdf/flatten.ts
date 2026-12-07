@@ -29,6 +29,15 @@ export interface FlattenInput {
   strokeDash?: boolean | undefined;
   /** Word drawn on a stamp. */
   stampLabel?: string | undefined;
+  /** JPEG bytes for an image stamp; flattening embeds it as a page XObject. */
+  image?: { bytes: Uint8Array; width: number; height: number } | undefined;
+}
+
+export interface FlattenImage {
+  name: string;
+  bytes: Uint8Array;
+  width: number;
+  height: number;
 }
 
 export interface FlattenPage {
@@ -36,6 +45,7 @@ export interface FlattenPage {
   operators: string;
   /** True when the operators use `/Helv` and the page needs that font. */
   needsFont: boolean;
+  images?: FlattenImage[];
 }
 
 const TEXT_KINDS: ReadonlySet<AnnotKind> = new Set<AnnotKind>(['textbox', 'callout', 'note']);
@@ -147,6 +157,7 @@ export function flattenPage(
   if (items.length === 0) return { operators: '', needsFont: false };
   const map = new Map2Pdf(box);
   const parts: string[] = ['q'];
+  const images: FlattenImage[] = [];
   let needsFont = false;
 
   for (const item of items) {
@@ -243,11 +254,15 @@ export function flattenPage(
         break;
       }
       case 'measure-perimeter':
-      case 'measure-area': {
+      case 'measure-area':
+      case 'measure-free-area':
+      case 'measure-free-perimeter': {
         const points = item.strokes?.[0];
         if (!points || points.length < 2) break;
         const [x1, y1, x2, y2] = (item.rect ? map.rect(item.rect) : boundsOf(points, map));
-        if (item.kind === 'measure-area') {
+        const isArea = item.kind === 'measure-area' || item.kind === 'measure-free-area';
+        const closed = item.kind !== 'measure-free-perimeter';
+        if (isArea) {
           // A translucent fill would need an ExtGState object of its own; a fill mixed
           // toward white reads the same on paper and carries nothing extra.
           parts.push(`q ${rgb(lighten(item.color))} rg`);
@@ -261,7 +276,7 @@ export function flattenPage(
           parts.push(
             points
               .map((point, index) => `${num(map.x(point.x))} ${num(map.y(point.y))} ${index === 0 ? 'm' : 'l'}`)
-              .join('\n') + '\nh S',
+              .join('\n') + `${closed ? '\nh S' : '\nS'}`,
           );
           parts.push('Q');
         } else {
@@ -269,12 +284,35 @@ export function flattenPage(
           parts.push(
             points
               .map((point, index) => `${num(map.x(point.x))} ${num(map.y(point.y))} ${index === 0 ? 'm' : 'l'}`)
-              .join('\n') + '\nS',
+              .join('\n') + `${closed ? '\nh S' : '\nS'}`,
           );
           parts.push('Q');
         }
         needsFont = true;
         parts.push(labelOperators(map, points, item, userUnit, unit, color, x1, y1, x2, y2));
+        break;
+      }
+      case 'polygon':
+      case 'polyline':
+      case 'cloud': {
+        const points = item.strokes?.[0];
+        if (!points || points.length < 2) break;
+        const closed = item.kind !== 'polyline';
+        const path = points
+          .map((point, index) => `${num(map.x(point.x))} ${num(map.y(point.y))} ${index === 0 ? 'm' : 'l'}`)
+          .join('\n');
+        if (closed) {
+          parts.push(`q ${rgb(lighten(item.color))} rg\n${path}\nh f Q`);
+        }
+        parts.push(`q ${color} RG ${num(width)} w ${dashOperator(item)}\n${path}\n${closed ? 'h S' : 'S'} Q`);
+        break;
+      }
+      case 'image-stamp': {
+        if (!item.rect || !item.image) break;
+        const [x1, y1, x2, y2] = map.rect(item.rect);
+        const name = `PlpIm${images.length}`;
+        images.push({ name, ...item.image });
+        parts.push(`q ${num(x2 - x1)} 0 0 ${num(y2 - y1)} ${num(x1)} ${num(y1)} cm /${name} Do Q`);
         break;
       }
       case 'stamp': {
@@ -333,7 +371,7 @@ export function flattenPage(
   }
 
   parts.push('Q');
-  return { operators: parts.filter((part) => part !== '').join('\n'), needsFont };
+  return { operators: parts.filter((part) => part !== '').join('\n'), needsFont, ...(images.length > 0 ? { images } : {}) };
 }
 
 function boundsOf(points: readonly AnnotPoint[], map: Map2Pdf): [number, number, number, number] {
@@ -390,7 +428,8 @@ function measureValue(
     const closing = first && last ? distance(last, first) : 0;
     return formatLength(polylineLength(points) + closing, userUnit, unit);
   }
-  if (item.kind === 'measure-area') return formatArea(polygonArea(points), userUnit, unit);
+  if (item.kind === 'measure-free-perimeter') return formatLength(polylineLength(points), userUnit, unit);
+  if (item.kind === 'measure-area' || item.kind === 'measure-free-area') return formatArea(polygonArea(points), userUnit, unit);
   return '';
 }
 

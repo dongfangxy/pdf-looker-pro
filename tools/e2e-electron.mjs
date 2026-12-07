@@ -267,6 +267,42 @@ try {
   await win.screenshot({ path: shot });
   console.log(`  截图: ${shot}`);
 
+  // OCR and CMS verification have separate browser suites. Here we prove that
+  // their worker/WASM/language resources also load through the privileged
+  // app:// bundle protocol in the real Electron shell. Samples are optional so
+  // a fresh checkout without generated fixtures gets an explicit SKIP.
+  const ocrFixture = join(projectRoot, 'public', 'fixtures', 'ocr-scan.pdf');
+  if (existsSync(ocrFixture)) {
+    await win.setInputFiles('#file-input', ocrFixture);
+    await win.waitForFunction(() => document.querySelectorAll('.page').length === 1, { timeout: 30000 });
+    await win.waitForTimeout(800);
+    await clickCommand(win, '.more-run[data-command="1314"]');
+    await win.waitForSelector('.ocr-range', { timeout: 5000 });
+    await win.fill('.ocr-range', '1');
+    await win.click('.modal .modal-confirm');
+    await win.waitForSelector('.ocr-page pre', { timeout: 180000 });
+    await win.waitForFunction(() => document.querySelector('.ocr-save')?.disabled === false, { timeout: 180000 });
+    const ocrText = await win.locator('.ocr-page pre').textContent();
+    check('Electron app:// 下离线 OCR 可运行', /OCR\s+VERIFICATION\s+2026/i.test(ocrText ?? ''), ocrText ?? '');
+    await win.click('.modal-ocr .modal-confirm');
+    await win.waitForTimeout(300);
+  } else {
+    console.log('  SKIP Electron OCR: public/fixtures/ocr-scan.pdf missing');
+  }
+
+  const signedFixture = join(projectRoot, 'public', 'fixtures', 'signed.pdf');
+  if (existsSync(signedFixture)) {
+    await win.setInputFiles('#file-input', signedFixture);
+    await win.waitForFunction(() => document.querySelectorAll('.page').length === 1, { timeout: 30000 });
+    await clickCommand(win, '.more-run[data-command="1315"]');
+    await win.waitForSelector('.signature-verdict.valid', { timeout: 30000 });
+    const coverage = await win.locator('.signature-coverage').first().textContent();
+    check('Electron app:// 下 CMS 签名验证可运行', (await win.locator('.signature-verdict.valid').count()) >= 1,
+      coverage ?? '');
+  } else {
+    console.log('  SKIP Electron signatures: public/fixtures/signed.pdf missing');
+  }
+
   check('无未捕获页面错误', errors.length === 0, errors.slice(0, 2).join(' | '));
   check('无控制台错误', consoleErrors.length === 0, consoleErrors.slice(0, 2).join(' | '));
 

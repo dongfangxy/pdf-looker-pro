@@ -5,10 +5,10 @@
 简体中文 · [English](README.md)
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-2.0.0-green.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-3.0.0-green.svg)](CHANGELOG.md)
 [![Platform](https://img.shields.io/badge/platform-Windows-0078d4.svg)](#下载)
 [![Electron](https://img.shields.io/badge/Electron-44-47848f.svg)](https://www.electronjs.org/)
-[![pdf.js](https://img.shields.io/badge/pdf.js-5.7-orange.svg)](https://mozilla.github.io/pdf.js/)
+[![pdf.js](https://img.shields.io/badge/pdf.js-6.2-orange.svg)](https://mozilla.github.io/pdf.js/)
 
 ![PDF Looker Pro](docs/screenshots/main.png)
 
@@ -40,7 +40,8 @@ PDF Looker Pro 是一个界面完全自研的桌面 PDF 阅读器。渲染使用
 
 ### 批注
 
-- **十种批注**：高亮、下划线、删除线、自由墨迹、便签、矩形、椭圆、箭头、文本框、标注气泡
+- **常用批注**：高亮、下划线、删除线、替换文本、自由墨迹、便签、矩形、椭圆、箭头、文本框、标注气泡、标准图章、自定义图片图章、多边形、折线和云线
+- 多边形/折线/云线支持逐点绘制与顶点拖动；批注可写入 PDF、读回、回复、展平和汇总
 - **不用切回选取工具**——任何工具下点击已有批注都会选中它，创建完自动回到选取态
 - **拖动即可移动**，选中时有明显轮廓与右下角把手
 - **就地编辑文字**——双击文本框直接打字，中间没有弹窗
@@ -48,10 +49,18 @@ PDF Looker Pro 是一个界面完全自研的桌面 PDF 阅读器。渲染使用
 - **颜色、线型、线宽、字号**可调，作用于选中的批注或下一个新建的批注
 - **样式预设**：把当前组合命名保存，随时套用
 
+### 页面修饰（标准批注，可持续管理）
+
+- 「批注」菜单中的**白色遮盖、添加页面文字、添加页面图片**用于有限的页面修饰；它们分别保存为标准 `Square`、`FreeText`、`Stamp` 批注，保存重开后仍可选中、移动、缩放、删除和撤销
+- 中文页面文字保存为真实 Unicode 文本，可在本阅读器中双击继续编辑；嵌入 Apache-2.0 Droid Sans Fallback 字体及 ToUnicode，其他阅读器可识别标准批注结构。实际改字界面仍取决于该阅读器对 FreeText 的支持
+- 保存时复用现有批注对象替换与去重链路，不会每保存一次就叠加一层；页面删除、重排、复制/粘贴、合并时随批注迁移
+- 首次加入页面文字会嵌入约 3.94 MB 的完整中文字体；同一文档后续保存和整文重写会复用字体对象，不重复嵌入
+- **白色遮盖只是视觉覆盖，不删除底层文字、矢量或图片对象，不能作为彻底脱敏。** 页面文字属于批注 `/Contents`，不会混入原页面正文的普通文本选择/搜索结果
+
 ### 测量
 
-- **距离、周长、面积**，结果直接标在页面上
-- 毫米、厘米、英寸、点
+- **距离、矩形周长/面积，以及任意折线周长和多边形面积**，结果直接标在页面上
+- 自由测量支持逐点绘制、顶点拖动和 PDF 往返；毫米、厘米、英寸、点
 - 支持页面 `/UserUnit`，大幅面图纸也能量准
 
 ### 其他
@@ -60,6 +69,11 @@ PDF Looker Pro 是一个界面完全自研的桌面 PDF 阅读器。渲染使用
 - **批注直接写进 PDF 文件本身**——采用增量更新，原始字节不被改动，其他阅读器也能看到
 - **打开已有批注的 PDF 时会自动读回**
 - **导出**：当前页为图像，批注为 JSON 或 `.arpk`
+- **另存为**：可选择新的 PDF 位置；文档标题、作者、主题、关键词可在属性对话框中编辑并随 PDF 保存
+- **表单交换**：除 JSON 外，支持 XFDF 与常见 FDF 名称/值数据的导入导出
+- **离线 OCR**：对指定页以约 216 DPI 渲染后本地识别，支持英文或简体中文+英文；可复制结果、导出 UTF-8 文本。Worker、WASM 核心和语言数据随应用打包，不调用云 OCR，也不把识别结果写回 PDF 或重建原文字层
+- **数字签名验证**：列出签名字段、原因、时间、ByteRange、修订信息与证书 subject/issuer/序列号/有效期；验证 `adbe.pkcs7.detached` CMS SignedData 的签名值、摘要和签署字节覆盖范围，并单独提示是否精确覆盖到文件末尾。其他 SubFilter、多 SignerInfo、缺失证书或不支持的算法明确标为“无法完成验证”，不会冒充篡改结论；只有摘要失配或签名值 false 才作为密码学失败。**不做证书链信任、CRL/OCSP 吊销判定，也不能签发签名**
+- **原生菜单按文件、编辑、视图、页面、工具、批注、表单与识别、文档、帮助分类**；页面操作与识别功能不再全部堆在「文件」中。「更多」菜单提供同一套命令入口和工具栏自定义
 - **原生菜单、最近文件、窗口位置**，重启后恢复
 
 ## 下载
@@ -69,12 +83,12 @@ PDF Looker Pro 是一个界面完全自研的桌面 PDF 阅读器。渲染使用
 
 > ### 关于体积
 >
-> 便携版大约 **108 MB**。这几乎全是 Electron 运行时，而不是本项目——应用自身的代码和资源
-> 加起来远不到 1 MB。
+> 当前便携版大约 **128 MiB（134 MB）**。其中大部分仍是 Electron 运行时；界面代码约 1.2 MB，
+> 随包 OCR 模型、worker 与 WASM 核心约 23 MB（未压缩），使便携包较加入 OCR 前增大约 11 MB。
 >
-> 这是第一个版本，**压缩体积是后续路线上的首要事项**。具体机会写在
+> **压缩体积仍是后续路线上的重要事项**。具体机会写在
 > [2.0.0 发布说明](docs/RELEASE-2.0.0.md) 里；简要说，更轻的打包方式和裁剪过的运行时应能在
-> 后续版本里显著降低这个数字。
+> 后续版本里降低基础体积，按需下载 OCR 语言模型则可进一步缩小安装包。
 
 ## 开始使用
 
@@ -90,8 +104,9 @@ git clone https://github.com/dongfangxy/pdf-looker-pro.git
 cd pdf-looker-pro
 npm install
 npm run fixtures     # 生成测试套件用的 PDF
-npm run dev          # 渲染进程的 Vite 开发服务器
-npm run desktop      # 带 Electron 外壳启动
+npm run dev          # 浏览器渲染调试（http://127.0.0.1:5173）
+npm run build        # 生成 Electron 加载的 dist/
+npm run electron     # 启动桌面外壳
 ```
 
 ### 构建
@@ -122,13 +137,27 @@ npm run test:desktop # 打包产物
 | `e2e-settings` | 设置、主题、滚轮缩放 |
 | `e2e-ux` | 工具栏、选中、就地编辑 |
 | `e2e-tabs` | 多文档标签页 |
+| `e2e-session-safety` | 标签切换、零批注保存、关闭三选一和会话隔离 |
+| `e2e-session-race` | 异步页面操作期间切换标签的会话竞态 |
+| `e2e-encrypted` | 加密 PDF 密码重试、拒绝直接写回、图像化未加密副本（需临时测试样本） |
+| `e2e-free-measure-image` | 自由周长/面积测量与图片图章的绘制、PDF 往返 |
+| `e2e-attachments` | 附件添加、同名替换、删除、保存和真实重开 |
+| `e2e-layers` | 图层开关、pdf.js 兼容与按文档持久化 |
 | `e2e-styles` | 样式预设 |
 | `e2e-pdfwrite` | 把批注写入 PDF，并用 pdf.js 读回验证 |
 | `e2e-pdfroundtrip` | 批注 → 保存 → 重开，逐项核对 |
-| `e2e-electron` | 打包后的桌面外壳 |
+| `e2e-stamp` | 标准图章放置、`✕` 删除/撤销、PDF 写入、读回与展平 |
+| `e2e-page-edits` | 标准遮盖/文字/图片批注、保存重开后改字与删除、Unicode 嵌入字体、连续保存去重、像素验证及页面重写 |
+| `e2e-polygons` | 多边形/折线/云线绘制、顶点编辑和 PDF 往返 |
+| `e2e-form-fill` | AcroForm 填写、保存和重开 |
+| `e2e-form-fdf` | XFDF/FDF 编解码、真实文件导入与 XFDF 下载 |
+| `e2e-ocr` | 真实离线 OCR：英文、中文（SimHei 可用时）、无外网请求、结果导出；样本按需生成 |
+| `e2e-signatures` | 真实 CMS 签名/摘要、证书解析、ByteRange 全覆盖与篡改检测；缺少样本时跳过 |
+| `e2e-saveas-metadata` | 另存为、`/Info` 元数据写入与 Unicode 重开 |
+| `e2e-electron` | 打包后的桌面外壳；OCR/签名样本存在时额外验证 `app://` 下真实 OCR 与 CMS 验证 |
 | `e2e-desktop` | 原生菜单、最近文件、窗口状态 |
 
-**409 项断言，0 失败。**
+测试结果以 `npm test` 和 `npm run test:desktop` 的实际输出为准；套件包含 PDF 结构读回、真实浏览器交互、会话安全和隔离的桌面 IPC 故障注入。
 
 ## 目录结构
 
@@ -162,13 +191,15 @@ docs/            格式文档与设计笔记
 
 如实列出，因为一个隐瞒短板的阅读器很难让人信任：
 
-- **写入的批注不加密。** PDF 本身若已加密会被拒绝写入，因为未实现其安全处理器。
+- **加密文档的批注不直接写回。** 支持密码打开常见标准加密 PDF；可导出图像化未加密副本（逐页 JPEG，不保留文字层、表单、链接或附件），不会覆盖加密原件。需要保留文字层时，请先在其他工具中生成未加密副本。
 - **文本框中的文字会完整保存，但在其他阅读器里可能以替代字体渲染。** 文字本身不丢；
   文本框声明使用 Helvetica，找不到字形的阅读器会回退。本阅读器显示始终正确。
 - **增量更新会让文件变大。** 反复保存同一文档会不断追加小节；用 PDF 优化工具可以压缩回去。
 - **只有 Windows 便携版。** 没有安装程序，产物未做代码签名。
-- **测量只覆盖两点距离与矩形周长/面积。** 不规则多段折线测量尚未实现。
-- **不支持表单、数字签名、OCR。**
+- **支持常见 AcroForm 文本框、复选框、单选框、下拉/列表字段的填写、重置和 JSON 数据往返**；XFA 与动态 JavaScript 不执行。数字签名目前只做字段展示和 CMS 密码学验证，不支持签发、证书链信任、CRL/OCSP 吊销检查；OCR 只生成可复制/导出的文本，不写回 PDF，也不重建原文字层。
+- **支持密码打开常见标准加密 PDF 阅读**；加密源上的批注、表单和页面修改不能直接写回，只能生成图像化未加密副本。复杂安全处理器仍可能无法读取；图像副本不保留文字层、表单、链接、书签或附件。
+- **支持附件列出、添加、同名替换、删除和导出**；添加/删除在保存 PDF 后写入名称树，未保存前不改变原文件。可选内容图层支持显示切换，并按文档指纹在本机持久化；阅读书签同样保存在本地。
+- 页面可复制/粘贴、提取、重排、合并和导出为 PNG/JPEG/文本；白色遮盖、页面文字和图片以标准批注保存并可继续管理，但尚不能像排版软件一样直接编辑或删除原有页面对象。此前版本已经固化为普通页面内容的 `PLPE` 修饰无法自动还原为批注。
 - 内置字体只保证覆盖它包含的拉丁与中日韩范围，且没有 hinting 与 kerning。
 
 ## 参与贡献
@@ -181,7 +212,10 @@ docs/            格式文档与设计笔记
 
 第三方组件遵循各自的许可：[pdf.js](https://mozilla.github.io/pdf.js/)（Apache-2.0）、
 [Electron](https://www.electronjs.org/)（MIT）、[Vite](https://vite.dev/)（MIT）、
-[TypeScript](https://www.typescriptlang.org/)（Apache-2.0）。
+[TypeScript](https://www.typescriptlang.org/)（Apache-2.0）、
+[Tesseract.js](https://github.com/naptha/tesseract.js) 与 Tesseract WASM 核心（Apache-2.0）、
+[Pki.js](https://github.com/PeculiarVentures/PKI.js) / ASN.1.js（BSD-3-Clause）。
+随包 OCR 语言数据为 Tesseract `tessdata_fast` 的英文与简体中文模型，许可见 `public/ocr/` 下的许可证文件。
 项目不包含任何第三方美术素材、字体或界面文案——图标与内置字体均为本项目自制。
 
 ## 联系

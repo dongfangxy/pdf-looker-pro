@@ -14,9 +14,13 @@ export interface AnnotationPanelOptions {
   onDelete(id: string): void;
   emptyText(): string;
   countText(count: number): string;
-  kindLabel(kind: AnnotKind): string;
+  kindLabel(kind: AnnotKind, pageEdit?: Annotation['pageEdit']): string;
   /** Add a message to the annotation's thread. */
   onReply(id: string, text: string): void;
+  /** Remove one reply by its index in the oldest-first thread. */
+  onDeleteReply?(id: string, index: number): void;
+  /** Electron-safe prompt supplied by the host. */
+  promptReply?(): Promise<string | null>;
   replyLabel(): string;
 }
 
@@ -36,6 +40,12 @@ const KIND_MARK: Record<AnnotKind, string> = {
   stamp: 'annotStamp',
   'measure-area': '▧',
   replace: '⇄',
+  polygon: '⬠',
+  polyline: '⌁',
+  cloud: '☁',
+  'measure-free-area': '⬠',
+  'measure-free-perimeter': '⌁',
+  'image-stamp': '▣',
 };
 
 export class AnnotationPanel {
@@ -75,9 +85,20 @@ export class AnnotationPanel {
       this.options.onDelete(id);
       return;
     }
+    const deleteReply = target?.closest<HTMLElement>('[data-action="delete-reply"]');
+    if (deleteReply) {
+      event.stopPropagation();
+      const index = Number(deleteReply.dataset['replyIndex']);
+      if (Number.isInteger(index)) this.options.onDeleteReply?.(id, index);
+      return;
+    }
     if (target?.closest('[data-action="reply"]')) {
-      const text = window.prompt(this.options.replyLabel());
-      if (text && text.trim() !== '') this.options.onReply(id, text.trim());
+      void (async () => {
+        const text = this.options.promptReply
+          ? await this.options.promptReply()
+          : window.prompt(this.options.replyLabel());
+        if (text && text.trim() !== '') this.options.onReply(id, text.trim());
+      })();
       return;
     }
     const item = this.store.byId(id);
@@ -143,7 +164,7 @@ export class AnnotationPanel {
 
         const label = document.createElement('div');
         label.className = 'annot-kind';
-        label.textContent = this.options.kindLabel(item.kind);
+        label.textContent = this.options.kindLabel(item.kind, item.pageEdit);
         body.appendChild(label);
 
         const excerpt = (item.note ?? item.text ?? '').trim();
@@ -157,7 +178,7 @@ export class AnnotationPanel {
 
         // The thread sits under the annotation it belongs to, indented, so a long
         // conversation does not push the annotation itself off the row.
-        for (const reply of item.replies ?? []) {
+        for (const [replyIndex, reply] of (item.replies ?? []).entries()) {
           const node = document.createElement('div');
           node.className = 'annot-reply';
           const who = document.createElement('span');
@@ -166,7 +187,14 @@ export class AnnotationPanel {
           const what = document.createElement('span');
           what.className = 'annot-reply-text';
           what.textContent = reply.text;
-          node.append(who, what);
+          const removeReply = document.createElement('button');
+          removeReply.type = 'button';
+          removeReply.className = 'annot-reply-delete';
+          removeReply.dataset['action'] = 'delete-reply';
+          removeReply.dataset['replyIndex'] = String(replyIndex);
+          removeReply.title = this.options.replyLabel();
+          removeReply.textContent = '✕';
+          node.append(who, what, removeReply);
           body.appendChild(node);
         }
 
@@ -183,7 +211,7 @@ export class AnnotationPanel {
         del.className = 'annot-delete';
         del.dataset['action'] = 'delete';
         del.textContent = '✕';
-        del.title = this.options.kindLabel(item.kind);
+        del.title = this.options.kindLabel(item.kind, item.pageEdit);
         row.appendChild(del);
 
         this.host.appendChild(row);

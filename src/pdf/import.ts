@@ -9,13 +9,14 @@
  * Anything this application does not understand — links, form widgets, popups — is left
  * alone.
  */
-import type { AnnotKind, AnnotPoint, AnnotRect, AnnotReply } from '../annotations/model.js';
+import { ANNOT_KINDS, isPageEditKind, type AnnotKind, type AnnotPoint, type AnnotRect, type AnnotReply, type PageEditKind } from '../annotations/model.js';
 import { PdfDocument, type PageRecord } from './document.js';
 import type { PdfDict, PdfName, PdfValue } from './syntax.js';
 import { decodeText } from './syntax.js';
 
 export interface ImportedAnnotation {
   kind: AnnotKind;
+  pageEdit?: PageEditKind;
   color: string;
   page: number;
   rect?: AnnotRect;
@@ -29,6 +30,8 @@ export interface ImportedAnnotation {
   author?: string;
   /** Standard stamp name, from `/Name`. */
   stampName?: string;
+  /** JPEG bytes and dimensions for an image stamp. */
+  image?: { bytes: Uint8Array; width: number; height: number };
   /** Where this annotation lives in the file, so a later save can replace it. */
   objectNumber?: number;
   /** Object numbers of its replies, which a save replaces along with it. */
@@ -115,6 +118,8 @@ function colorOf(value: PdfValue | undefined): string {
 export interface FormFieldRect {
   page: number;
   rect: AnnotRect;
+  /** The widget's indirect object number, when available. */
+  objectNumber?: number;
   /** The field's name, when it declares one. */
   name?: string;
 }
@@ -148,11 +153,27 @@ export async function readFormFields(bytes: Uint8Array): Promise<FormFieldRect[]
       out.push({
         page: index + 1,
         rect,
+        ...(entry.kind === 'ref' ? { objectNumber: entry.num } : {}),
         ...(name !== null && name !== '' ? { name } : {}),
       });
     }
   }
   return out;
+}
+
+/**
+ * True when at least one page has an `/Annots` entry, including an empty array.
+ * An explicit empty array is a saved "all annotations deleted" state and must not
+ * fall back to an older sidecar.
+ */
+export async function hasPdfAnnotationState(bytes: Uint8Array): Promise<boolean> {
+  try {
+    const doc = await PdfDocument.parse(bytes);
+    const pages = await doc.pages();
+    return pages.some((page) => page.annots !== null);
+  } catch {
+    return false;
+  }
 }
 
 export async function readAnnotations(bytes: Uint8Array): Promise<ImportedAnnotation[]> {
@@ -188,17 +209,20 @@ async function readPageAnnotations(
     if (!annotation) continue;
     const subtype = nameOf(annotation.value.get('Subtype'));
     if (!subtype || !KNOWN_SUBTYPES.has(subtype)) continue;
-    const item = convert(annotation, subtype, mapper, pageNumber);
+    const item = await convert(doc, annotation, subtype, mapper, pageNumber);
     if (!item) continue;
+
+    // Record the object number before the /IRT branch. Replies need it too:
+    // otherwise a later save cannot remove the old reply and appends a new one.
+    if (entry.kind === 'ref') {
+      item.objectNumber = entry.num;
+      byNumber.set(entry.num, item);
+    }
 
     const irt = annotation.value.get('IRT');
     if (irt?.kind === 'ref') {
       pending.push({ item, irt: irt.num });
       continue;
-    }
-    if (entry.kind === 'ref') {
-      item.objectNumber = entry.num;
-      byNumber.set(entry.num, item);
     }
     out.push(item);
   }
@@ -222,15 +246,19 @@ async function readPageAnnotations(
   return out;
 }
 
-function convert(
+async function convert(
+  doc: PdfDocument,
   annotation: PdfDict,
   subtype: string,
   mapper: InverseMapper,
   page: number,
-): ImportedAnnotation | null {
+): Promise<ImportedAnnotation | null> {
   const privateEntry = annotation.value.get('PLP');
   const priv = privateEntry?.kind === 'dict' ? privateEntry.value : null;
-  const declaredKind = nameOf(priv?.get('K')) as AnnotKind | null;
+  const declaredName = nameOf(priv?.get('K'));
+  const declaredKind = declaredName && (ANNOT_KINDS as readonly string[]).includes(declaredName)
+    ? declaredName as AnnotKind
+    : null;
 
   const box = numbersOf(annotation.value.get('Rect'));
   if (box.length < 4) return null;
@@ -242,6 +270,11 @@ function convert(
   if (!kind) return null;
 
   const item: ImportedAnnotation = { kind, page, ...base };
+  const pageEdit = priv?.get('PE');
+  if (pageEdit?.kind === 'name') {
+    const value = String(pageEdit.value).replace(/^\//, '');
+    if (isPageEditKind(value)) item.pageEdit = value;
+  }
   if (note !== undefined && note.length > 0) item.note = note;
 
   // `/T` is the title other writers use for the author. Reading it back keeps the name
@@ -252,6 +285,17 @@ function convert(
     if (stampName) item.stampName = stampName;
   }
   if (author !== null && author.length > 0) item.author = author;
+
+  if (kind === 'image-stamp' && priv) {
+    const imageRef = priv.get('I');
+    const imageObject = imageRef?.kind === 'ref' ? await doc.getObject(imageRef.num) : null;
+    const width = numberOf(priv.get('IW'));
+    const height = numberOf(priv.get('IH'));
+    if (imageObject?.kind === 'stream' && nameOf(imageObject.dict.value.get('Filter')) === 'DCTDecode'
+      && width !== null && height !== null) {
+      item.image = { bytes: imageObject.raw.slice(), width, height };
+    }
+  }
 
   // The private entry restores what the standard keys cannot express exactly.
   if (priv) {
@@ -362,8 +406,11 @@ function inferKind(annotation: PdfDict, subtype: string): AnnotKind | null {
     case 'Circle': return 'ellipse';
     case 'FreeText': return intent === 'FreeTextCallout' ? 'callout' : 'textbox';
     case 'Line': return intent === 'LineDimension' ? 'measure-distance' : 'arrow';
-    case 'Polygon': return 'measure-area';
-    case 'PolyLine': return 'measure-perimeter';
+    case 'Polygon':
+      if (intent === 'PolygonCloud') return 'cloud';
+      return annotation.value.has('Measure') ? 'measure-area' : 'polygon';
+    case 'PolyLine':
+      return annotation.value.has('Measure') ? 'measure-perimeter' : 'polyline';
     default: return null;
   }
 }

@@ -93,7 +93,9 @@ console.log('\n=== 2. 更多菜单：工具栏定制 ===');
     return {
       open: !el.classList.contains('hidden'),
       names: [...el.querySelectorAll('.more-run')].map((b) => b.textContent),
+      customizableRows: el.querySelectorAll('.more-row:not(.menu-only-row)').length,
       ticks: el.querySelectorAll('.more-check').length,
+      menuOnly: el.querySelectorAll('.menu-only-row .more-run').length,
       sections: [...el.querySelectorAll('.menu-section')].map((s) => s.textContent),
       anchorGap: Math.round(Math.abs(el.getBoundingClientRect().left - anchor.left)),
       fitsUnderAnchor: Math.abs(el.getBoundingClientRect().left - anchor.left) <= 2,
@@ -110,7 +112,7 @@ console.log('\n=== 2. 更多菜单：工具栏定制 ===');
     menu.fitsUnderAnchor || menu.clampedInside,
     `left 差 ${menu.anchorGap}px, 内收=${menu.clampedInside}`,
   );
-  check('列出所有可定制按钮且每项有勾选框', menu.names.length >= 30 && menu.ticks === menu.names.length, `${menu.names.length} 项 / ${menu.ticks} 勾选框`);
+  check('可定制按钮每项有勾选框，菜单专用命令也列出', menu.names.length >= 30 && menu.ticks === menu.customizableRows && menu.menuOnly >= 11, `${menu.names.length} 项 / ${menu.ticks} 勾选框 / ${menu.menuOnly} 菜单命令`);
   // The names follow the original product: the text box is its typewriter, the bubble its
   // callout text. Renamed here so the list keeps proving that tools are present, not that
   // they kept an older label.

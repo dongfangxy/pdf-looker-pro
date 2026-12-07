@@ -30,9 +30,11 @@ contextBridge.exposeInMainWorld('desktop', {
   setWindowTitle: (title, edited) => ipcRenderer.invoke('desktop:set-title', { title, edited }),
 
   /** Native open dialog. Returns file bytes so the renderer needs no fs access. */
-  openFileDialog: () => ipcRenderer.invoke('desktop:open-dialog'),
+  openFileDialog: (options) => ipcRenderer.invoke('desktop:open-dialog', options),
   /** Native save dialog; resolves to the chosen path or null. */
   saveFileDialog: (options) => ipcRenderer.invoke('desktop:save-dialog', options),
+  /** Native save/discard/cancel prompt for unsaved changes. */
+  confirmUnsaved: (options) => ipcRenderer.invoke('desktop:confirm-unsaved', options),
   /** Writes bytes to an already-chosen path (used after saveFileDialog). */
   writeFile: (path, bytes) => ipcRenderer.invoke('desktop:write-file', { path, bytes }),
   /** Reads a file chosen earlier, e.g. from the recent list. */

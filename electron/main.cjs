@@ -14,6 +14,7 @@
 const { app, BrowserWindow, Menu, dialog, ipcMain, protocol, shell } = require('electron');
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { randomUUID } = require('node:crypto');
 const { pathToFileURL } = require('node:url');
 
 const ROOT = path.join(__dirname, '..', 'dist');
@@ -135,10 +136,9 @@ function scheduleSettingsWrite() {
 // ---------------------------------------------------------------- file access
 
 /**
- * Paths the user has already chosen through a dialog or the recent list.
- *
- * The renderer can only read and write these, so a compromised renderer cannot use
- * the bridge as a general filesystem API.
+ * Paths the user has already chosen through a dialog, the recent list or folder
+ * search. Only exact files and their annotation sidecars are granted; no containing
+ * directory or sibling file becomes accessible.
  */
 const grantedPaths = new Set();
 
@@ -154,6 +154,133 @@ function grantPath(target) {
   return resolved;
 }
 
+/**
+ * Restores only the paths explicitly persisted in the recent list.
+ *
+ * Recents normally contain `{ path, name, at }`; accepting a bare string as well keeps
+ * older/manually edited settings useful without granting a containing directory.
+ * Empty and NUL-containing entries are ignored. No existence check is made, so a
+ * temporarily missing recent entry is not silently dropped from the list.
+ */
+function restoreRecentGrants() {
+  if (!Array.isArray(settings.recents)) return;
+  for (const entry of settings.recents.slice(0, MAX_RECENTS)) {
+    const candidate = typeof entry === 'string' ? entry : entry?.path;
+    if (typeof candidate !== 'string' || candidate.trim() === '' || candidate.includes('\0')) {
+      continue;
+    }
+    try {
+      grantPath(candidate);
+    } catch {
+      // A path Node cannot resolve is not a usable recent entry.
+    }
+  }
+}
+
+/** Converts the structured-clone byte representations accepted by the bridge. */
+function bytesToBuffer(value) {
+  if (value instanceof Uint8Array) {
+    return Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+  }
+  if (value instanceof ArrayBuffer) return Buffer.from(value);
+  // Buffer is a Uint8Array subclass and follows the same byte-offset rules.
+  if (ArrayBuffer.isView(value)) return null;
+  // JSON-style byte arrays (including Buffer's `{ type, data }` representation) are
+  // also serialisable, but truncation such as 256 -> 0 must never be accepted.
+  const values = Array.isArray(value)
+    ? value
+    : value && typeof value === 'object' && value.type === 'Buffer' && Array.isArray(value.data)
+      ? value.data
+      : null;
+  if (!values) return null;
+  for (const byte of values) {
+    if (!Number.isInteger(byte) || byte < 0 || byte > 255) return null;
+  }
+  return Buffer.from(values);
+}
+
+/**
+ * Replaces a file without opening the destination for truncation.
+ *
+ * The temporary file stays in the destination directory so renames are local and
+ * atomic where supported. If replacing an existing target fails (some Windows
+ * filesystems do), retain the old file under a unique backup name and only then
+ * rename the new bytes into place. A failed replacement puts the backup back.
+ */
+async function atomicWriteFile(target, bytes) {
+  const directory = path.dirname(target);
+  const suffix = `${process.pid}.${randomUUID()}`;
+  const temporary = path.join(directory, `.${path.basename(target)}.${suffix}.tmp`);
+  const backup = path.join(directory, `.${path.basename(target)}.${suffix}.bak`);
+  let handle = null;
+  let committed = false;
+  let backupCreated = false;
+  let backupRestored = false;
+
+  try {
+    // Never turn an existing directory into a file via the backup route.
+    try {
+      const info = await fs.lstat(target);
+      if (info.isDirectory()) throw new Error('target is a directory');
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error;
+    }
+
+    handle = await fs.open(temporary, 'wx');
+    await handle.writeFile(bytes);
+    await handle.sync();
+    await handle.close();
+    handle = null;
+
+    try {
+      await fs.rename(temporary, target);
+      committed = true;
+      return;
+    } catch (renameError) {
+      // Preserve the old inode by renaming rather than copying over it. If there
+      // was no old file, the original rename failure is still the right error.
+      let targetInfo = null;
+      try {
+        targetInfo = await fs.lstat(target);
+      } catch {
+        // The target disappeared; report the original replacement failure.
+      }
+      if (!targetInfo) throw renameError;
+      if (targetInfo.isDirectory()) throw renameError;
+      await fs.rename(target, backup);
+      backupCreated = true;
+      try {
+        await fs.rename(temporary, target);
+        committed = true;
+      } catch (replaceError) {
+        try {
+          await fs.rename(backup, target);
+          backupRestored = true;
+        } catch {
+          try {
+            await fs.copyFile(backup, target);
+            backupRestored = true;
+          } catch {
+            // Keep the backup; report its location with the original error below.
+          }
+        }
+        if (!backupRestored) {
+          replaceError.message += `; previous file retained at ${backup}`;
+        }
+        throw replaceError;
+      }
+    }
+  } finally {
+    if (handle) await handle.close().catch(() => undefined);
+    await fs.rm(temporary, { force: true }).catch(() => undefined);
+    if (backupCreated && (committed || backupRestored)) {
+      await fs.rm(backup, { force: true }).catch(() => undefined);
+    }
+    // If backupCreated is true but neither committed nor backupRestored, the
+    // old file still exists only at .bak and must not be deleted.
+  }
+}
+
 // --------------------------------------------------------------------- window
 
 let mainWindow = null;
@@ -167,11 +294,34 @@ function resolveAsset(requestUrl) {
   } catch {
     return null;
   }
-  if (url.host !== HOST) return null;
+  if (url.protocol !== `${SCHEME}:` || url.host !== HOST) return null;
   const relative = decodeURIComponent(url.pathname).replace(/^\/+/, '');
   const full = path.normalize(path.join(ROOT, relative || 'index.html'));
   if (full !== ROOT && !full.startsWith(ROOT + path.sep)) return null;
   return full;
+}
+
+/** Only the bundled index entry (including `/`, query and hash) may navigate. */
+function isBundleDocumentUrl(target) {
+  try {
+    const url = new URL(target);
+    const entry = new URL(ENTRY);
+    const isEntryPath = url.pathname === entry.pathname || url.pathname === '/';
+    return url.protocol === entry.protocol && url.host === entry.host && isEntryPath;
+  } catch {
+    return false;
+  }
+}
+
+function openExternalHttp(target) {
+  try {
+    const url = new URL(target);
+    if (url.protocol === 'http:' || url.protocol === 'https:') {
+      void shell.openExternal(url.href).catch(() => undefined);
+    }
+  } catch {
+    // Malformed URLs are denied, never forwarded to the OS.
+  }
 }
 
 /** Restores saved geometry only when it still lands on a connected display. */
@@ -216,6 +366,7 @@ function createWindow() {
       nodeIntegration: false,
       sandbox: false,
       spellcheck: false,
+      webviewTag: false,
     },
   });
 
@@ -235,8 +386,15 @@ function createWindow() {
     win.webContents.send('desktop:close-requested', {});
   });
 
+  // The reader is a single-document application. Allow reloads/navigation for
+  // that document only; remote, file and other app:// destinations are denied.
+  win.webContents.on('will-navigate', (event, url) => {
+    if (!isBundleDocumentUrl(url)) event.preventDefault();
+  });
+  win.webContents.on('will-attach-webview', (event) => event.preventDefault());
+
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:/.test(url)) void shell.openExternal(url);
+    openExternalHttp(url);
     return { action: 'deny' };
   });
 
@@ -313,15 +471,18 @@ function registerIpc() {
     return true;
   });
 
-  ipcMain.handle('desktop:open-dialog', async () => {
+  ipcMain.handle('desktop:open-dialog', async (_event, options) => {
+    const filters = Array.isArray(options?.filters)
+      ? options.filters.filter((filter) => filter && typeof filter.name === 'string' && Array.isArray(filter.extensions))
+      : [
+          { name: 'PDF', extensions: ['pdf'] },
+          { name: 'All files', extensions: ['*'] },
+        ];
     const result = await dialog.showOpenDialog(mainWindow, {
-      title: 'Open PDF',
+      title: typeof options?.title === 'string' && options.title ? options.title : 'Open PDF',
       defaultPath: settings.lastOpenDir ?? undefined,
       properties: ['openFile'],
-      filters: [
-        { name: 'PDF', extensions: ['pdf'] },
-        { name: 'All files', extensions: ['*'] },
-      ],
+      filters: filters.length > 0 ? filters : [{ name: 'All files', extensions: ['*'] }],
     });
     if (result.canceled || result.filePaths.length === 0) return null;
     const filePath = grantPath(result.filePaths[0]);
@@ -345,14 +506,64 @@ function registerIpc() {
     return grantPath(result.filePath);
   });
 
-  ipcMain.handle('desktop:write-file', async (_event, payload) => {
-    const target = path.resolve(String(payload?.path ?? ''));
-    if (!grantedPaths.has(target)) return { ok: false, error: 'path was not chosen by the user' };
+  ipcMain.handle('desktop:confirm-unsaved', async (_event, payload) => {
+    const options = {
+      type: 'warning',
+      buttons: ['保存', '不保存', '取消'],
+      defaultId: 2,
+      cancelId: 2,
+      noLink: true,
+      title: typeof payload?.title === 'string' && payload.title ? payload.title : '未保存的更改',
+      message:
+        typeof payload?.message === 'string' && payload.message
+          ? payload.message
+          : '当前文件有尚未保存的修改，是否保存？',
+    };
     try {
-      await fs.writeFile(target, Buffer.from(payload.bytes));
+      const result =
+        mainWindow && !mainWindow.isDestroyed()
+          ? await dialog.showMessageBox(mainWindow, options)
+          : await dialog.showMessageBox(options);
+      if (result.response === 0) return 'save';
+      if (result.response === 1) return 'discard';
+      return 'cancel';
+    } catch {
+      // A failed/native-closed prompt must not discard work or close the window.
+      return 'cancel';
+    }
+  });
+
+  ipcMain.handle('desktop:write-file', async (_event, payload) => {
+    if (typeof payload?.path !== 'string' || payload.path.trim() === '' || payload.path.includes('\0')) {
+      return { ok: false, error: 'path must be a non-empty string' };
+    }
+
+    let target;
+    try {
+      target = path.resolve(payload.path);
+    } catch (err) {
+      return { ok: false, error: String(err?.message ?? err) };
+    }
+    if (!grantedPaths.has(target)) return { ok: false, error: 'path was not chosen by the user' };
+
+    let bytes;
+    try {
+      bytes = bytesToBuffer(payload.bytes);
+    } catch (err) {
+      return { ok: false, error: String(err?.message ?? err) };
+    }
+    if (!bytes) {
+      return {
+        ok: false,
+        error: 'bytes must be a Uint8Array, ArrayBuffer, or an array of integers from 0 to 255',
+      };
+    }
+
+    try {
+      await atomicWriteFile(target, bytes);
       return { ok: true, path: target };
     } catch (err) {
-      return { ok: false, error: String(err) };
+      return { ok: false, error: String(err?.message ?? err) };
     }
   });
 
@@ -496,6 +707,7 @@ if (!app.requestSingleInstanceLock()) {
 
     await migrateLegacySettings();
     await loadSettings();
+    restoreRecentGrants();
     registerIpc();
 
     mainWindow = createWindow();

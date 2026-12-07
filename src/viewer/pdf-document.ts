@@ -18,6 +18,7 @@
  * Without these, CJK text and some scanned-image PDFs render incorrectly.
  */
 import * as pdfjsLib from 'pdfjs-dist';
+import { PasswordResponses } from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
@@ -29,6 +30,8 @@ export interface OpenedDocument {
   doc: PdfDocument;
   pageCount: number;
   title: string;
+  /** pdf.js 6 removed PDFDocumentProxy.destroy(); the loading task owns cleanup. */
+  destroy(): Promise<void>;
 }
 
 const BASE = import.meta.env.BASE_URL;
@@ -42,7 +45,9 @@ const ASSET_PARAMS = {
   iccUrl: `${BASE}iccs/`,
 };
 
-async function finish(doc: PdfDocument, fallbackName: string): Promise<OpenedDocument> {
+async function finish(loadingTask: pdfjsLib.PDFDocumentLoadingTask, fallbackName: string): Promise<OpenedDocument> {
+  const doc = loadingTask.promise ? await loadingTask.promise : null;
+  if (!doc) throw new Error('PDF loading task produced no document');
   let title = fallbackName;
   try {
     const meta = await doc.getMetadata();
@@ -53,15 +58,45 @@ async function finish(doc: PdfDocument, fallbackName: string): Promise<OpenedDoc
   } catch {
     // Metadata is optional; a missing or malformed block is not a failure.
   }
-  return { doc, pageCount: doc.numPages, title };
+  return { doc, pageCount: doc.numPages, title, destroy: () => loadingTask.destroy() };
 }
 
-export async function openFromArrayBuffer(data: ArrayBuffer, name = 'document.pdf'): Promise<OpenedDocument> {
-  const doc = await pdfjsLib.getDocument({ ...ASSET_PARAMS, data: new Uint8Array(data) }).promise;
-  return finish(doc, name);
+export type PasswordPrompt = (incorrect: boolean) => Promise<string | null>;
+
+async function openWithPassword(
+  source: { data: Uint8Array } | { url: string },
+  name: string,
+  prompt?: PasswordPrompt,
+): Promise<OpenedDocument> {
+  const task = pdfjsLib.getDocument({ ...ASSET_PARAMS, ...source });
+  if (prompt) {
+    task.onPassword = (updatePassword: (password: string) => void, reason: number) => {
+      void prompt(reason === PasswordResponses.INCORRECT_PASSWORD).then((password) => {
+        if (password === null) {
+          // There is no cancellation callback; destroying the task rejects loading.
+          void task.destroy();
+          return;
+        }
+        updatePassword(password);
+      });
+    };
+  }
+  try {
+    return await finish(task, name);
+  } catch (error) {
+    await task.destroy().catch(() => undefined);
+    throw error;
+  }
 }
 
-export async function openFromUrl(url: string, name?: string): Promise<OpenedDocument> {
-  const doc = await pdfjsLib.getDocument({ ...ASSET_PARAMS, url }).promise;
-  return finish(doc, name ?? url.split('/').pop() ?? 'document.pdf');
+export async function openFromArrayBuffer(
+  data: ArrayBuffer,
+  name = 'document.pdf',
+  prompt?: PasswordPrompt,
+): Promise<OpenedDocument> {
+  return openWithPassword({ data: new Uint8Array(data) }, name, prompt);
+}
+
+export async function openFromUrl(url: string, name?: string, prompt?: PasswordPrompt): Promise<OpenedDocument> {
+  return openWithPassword({ url }, name ?? url.split('/').pop() ?? 'document.pdf', prompt);
 }

@@ -32,7 +32,8 @@ function resolveTarget() {
   }
   return null;
 }
-const packagedExe = resolveTarget();
+const sourceMode = process.argv.includes('--source');
+const packagedExe = sourceMode ? null : resolveTarget();
 
 let passed = 0;
 let failed = 0;
@@ -78,7 +79,17 @@ try {
   });
   check('应用菜单已安装', menu !== null && menu.length >= 5, menu ? `${menu.length} 个顶级菜单` : '无');
   const labels = (menu ?? []).map((m) => m.label);
-  check('菜单含文件/视图/工具/批注', ['文件', '视图', '工具', '批注'].every((l) => labels.includes(l)), labels.join(', '));
+  const expectedOrder = ['文件', '编辑', '视图', '页面', '批注', '工具', '表单与识别', '文档', '帮助'];
+  check('菜单按阅读/页面/识别分类且顺序稳定', JSON.stringify(labels) === JSON.stringify(expectedOrder), labels.join(', '));
+  const fileMenu = (menu ?? []).find((m) => m.label === '文件');
+  const fileLabels = (fileMenu?.submenu ?? []).map((i) => i.label);
+  check('文件菜单不再堆积页面/OCR/签名', !fileLabels.some((l) => /删除页面|OCR|数字签名|合并文档|附件|图层/.test(l ?? '')), fileLabels.join(' / '));
+  const pageMenu = (menu ?? []).find((m) => m.label === '页面');
+  const pageLabels = (pageMenu?.submenu ?? []).map((i) => i.label);
+  check('页面菜单收纳页面操作', ['删除页面...', '旋转页面...', '合并文档...', '裁剪页面...'].every((l) => pageLabels.includes(l)), pageLabels.join(' / '));
+  const formMenu = (menu ?? []).find((m) => m.label === '表单与识别');
+  const formLabels = (formMenu?.submenu ?? []).map((i) => i.label);
+  check('表单与识别菜单收纳 OCR/签名/表单', ['OCR 识别文本...', '数字签名...', '导出表单数据...'].every((l) => formLabels.includes(l)), formLabels.join(' / '));
 
   const flat = [];
   const collect = (items) => {
