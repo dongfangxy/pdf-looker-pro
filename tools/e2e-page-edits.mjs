@@ -2,7 +2,7 @@
 // image=Stamp. They must remain manageable after save/reopen and never duplicate.
 //   node tools/e2e-page-edits.mjs [baseUrl]
 import { chromium } from 'playwright';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 
 const BASE = process.argv[2] ?? 'http://127.0.0.1:4173';
 const EDGE = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
@@ -130,6 +130,7 @@ try {
   check('页面修饰不再追加 PLPE 内容层', !latin.includes('/PLPE'));
 
   const saved = await savePdf();
+  mkdirSync('.cache', { recursive: true });
   writeFileSync('.cache/page-edits-annotations.pdf', saved);
   const savedLatin = saved.toString('latin1');
   const utf16Hex = 'feff' + [...'PAGE EDIT 中文 2026'].map(ch => ch.charCodeAt(0).toString(16).padStart(4, '0')).join('');
