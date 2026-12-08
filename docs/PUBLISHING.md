@@ -44,9 +44,9 @@ Pushing a `v*` tag triggers `.github/workflows/release.yml`, which:
 3. runs the packaged verification suites,
 4. publishes a GitHub Release with the artefact attached.
 
-The release body is read from `docs/RELEASE-2.0.0.md`. When you cut a new version, copy
-that file to `docs/RELEASE-<version>.md`, update it, and point `body_path` in the workflow
-at the new file.
+The release body is read from the versioned file configured by `body_path` in
+`.github/workflows/release.yml`. When you cut a new version, copy the latest release
+notes to `docs/RELEASE-<version>.md`, update it, and point `body_path` at the new file.
 
 Every push to `main` also runs `.github/workflows/ci.yml`, which builds, regenerates the
 assets and fails if they are not reproducible, runs all browser suites, packages the app

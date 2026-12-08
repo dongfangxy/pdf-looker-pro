@@ -55,7 +55,7 @@ All notable changes are recorded here. The format follows
 
 ### Verification
 
-- 3.0.0 版本标注：`package.json`、`package-lock.json` 两处根版本和“关于”对话框均为 **3.0.0**；`npm run build` 通过，入口 `assets/index-BenkFdh6.js`。版本标注后复跑 `e2e-page-edits` **30/30**、`e2e-stamp` **28/28**。本次只推送源码，未重新打包或发布 3.0.0 Release；下文便携包大小与 SHA-256 是此前开发阶段的验证产物，不是 3.0.0 发布包记录。
+- 3.0.0 版本标注：`package.json`、`package-lock.json` 两处根版本和“关于”对话框均为 **3.0.0**；`npm run build` 通过，入口 `assets/index-BenkFdh6.js`。版本标注后复跑 `e2e-page-edits` **30/30**、`e2e-stamp` **28/28**。发布前另修复 `e2e-page-edits` 在全新检出且没有 `.cache/` 时无法保存临时 PDF 的问题，测试现在会自行创建目录。下文便携包大小与 SHA-256 是此前开发阶段的验证产物，不是 3.0.0 发布包记录；正式 Release 附件以 Actions 的 3.0.0 构建为准。
 - 持久对象化修正：`e2e-page-edits` **30/30**，覆盖保存重开后改字/删除、Unicode 字体与 ToUnicode、连续保存及整文重写后的字体复用；`e2e-stamp` 28/28、`e2e-ux` 36/36、`e2e-pageops` 27/27、`e2e-i18n` 47/47。最终全量 `npm test` 退出码 0：41 组 **898 条断言、0 失败**，另有桌面 IPC 29 条 `ok`；`npm audit --omit=dev` 0 漏洞。
 - 桌面 `npm run test:desktop` 28/28 + 24/24 + 8/8 通过；Electron 真实遮盖保存 20,682 → 21,834 字节，确认 `/Subtype /Square` 与 `/PE /cover`。真实中文 FreeText 保存通过，输出 3,963,418 字节，含 `/FontFile2` 与 `/PLPUnicodeFont`。
 - 最终 portable：`release/PDFLookerPro-portable.exe` **135,271,708 字节（129.01 MiB）**，2026-12-07 18:16:41，SHA-256 `ACE3F5B78F17B78B76E88D49CFBFAA25F8983D22A759856EDA2950A371730DB2`。asar 入口 `assets/index-xw8yXCDQ.js`，含 `PLPUnicodeFont`、`CIDFontType2`、`pageEdit`、`DroidSansFallback`；字体与 Apache NOTICE 各 1 项，OCR 13 项、fixtures 0 项。
