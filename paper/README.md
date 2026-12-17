@@ -41,6 +41,15 @@ node tools/benchmark.mjs
 Line counts, bundle sizes and dependency versions were read from the working tree at the
 commit the paper describes; the tables state the commit.
 
+## A note on the measurements
+
+The numbers in the paper are a snapshot of 2.0.0 taken on 2026-10-18: 31 suites, 789
+assertions, 17,323 lines over 47 files, one runtime dependency. `tools/collect-metrics.mjs`
+and `tools/benchmark.mjs` still measure that snapshot, and `metrics/` holds its raw output.
+The 3.0.0 tree is a different system (OCR, forms, signature verification, a fourth runtime
+dependency) and re-running the scripts on it will not reproduce these figures; the paper
+is not restated here, it is the record of what was submitted.
+
 ## Submitting to arXiv
 
 The submission is a LaTeX upload. arXiv compiles it with its own TeX Live, so the source

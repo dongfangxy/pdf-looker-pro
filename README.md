@@ -194,7 +194,13 @@ npm run test:desktop # the packaged application
 | `e2e-electron` | the packaged desktop shell, plus real OCR/CMS checks over `app://` when those samples exist |
 | `e2e-desktop` | native menus, recents, window state |
 
-Use the actual output of `npm test` and `npm run test:desktop` as the current result. Coverage includes independent PDF read-back, real browser interactions, session-safety regressions and isolated desktop IPC fault injection.
+Use the actual output of `npm test` and `npm run test:desktop` as the current result.
+
+The table is a selection, not the full list: `npm test` runs the 42 scripts chained in
+`package.json`. `e2e-encrypted` only runs when an encrypted sample is supplied through
+`ENCRYPTED_PDF` and `ENCRYPTED_PASSWORD`; without it that suite prints `SKIP` and the run
+reports 885 assertions instead of 898. Coverage includes independent PDF read-back, real
+browser interactions, session-safety regressions and isolated desktop IPC fault injection.
 
 ## Project layout
 

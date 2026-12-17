@@ -157,7 +157,7 @@ npm run test:desktop # 打包产物
 | `e2e-electron` | 打包后的桌面外壳；OCR/签名样本存在时额外验证 `app://` 下真实 OCR 与 CMS 验证 |
 | `e2e-desktop` | 原生菜单、最近文件、窗口状态 |
 
-测试结果以 `npm test` 和 `npm run test:desktop` 的实际输出为准；套件包含 PDF 结构读回、真实浏览器交互、会话安全和隔离的桌面 IPC 故障注入。
+测试结果以 `npm test` 和 `npm run test:desktop` 的实际输出为准。上表是节选而非全量：`npm test` 实际串联 `package.json` 里的 42 个脚本。`e2e-encrypted` 只有在通过 `ENCRYPTED_PDF`、`ENCRYPTED_PASSWORD` 提供加密样本时才会运行；不提供时该套件打印 `SKIP`，整轮为 885 条断言，提供后为 898 条。套件包含 PDF 结构读回、真实浏览器交互、会话安全和隔离的桌面 IPC 故障注入。
 
 ## 目录结构
 
