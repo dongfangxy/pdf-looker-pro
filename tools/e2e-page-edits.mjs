@@ -19,19 +19,32 @@ const errors = [];
 page.on('pageerror', error => errors.push(String(error)));
 page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
 
+// PDF bytes cross between the page and Node as base64. A document carrying the embedded
+// Chinese font is about 4 MB, i.e. four million numbers: as a JSON array that took tens of
+// seconds and most of a gigabyte of heap per call, which is enough to time out the suite on
+// a busy machine. Base64 moves the same bytes in a few milliseconds.
+const toBase64 = (bytes) => Buffer.from(bytes).toString('base64');
+const fromBase64 = (b64) => Uint8Array.from(Buffer.from(b64, 'base64'));
+
 async function openFixture() {
   await page.goto(`${BASE}/?file=./fixtures/test.pdf&debug=p5`, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => window.__sessionState().pageCount === 24, { timeout: 30000 });
   await page.waitForTimeout(800);
 }
 async function pdfBytes() {
-  return Uint8Array.from(await page.evaluate(async () => Array.from(await window.__writePdf())));
+  const b64 = await page.evaluate(async () => {
+    const bytes = await window.__writePdf();
+    let text = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return btoa(text);
+  });
+  return fromBase64(b64);
 }
 async function summary(bytes) {
-  return page.evaluate(async data => {
-    const result = await window.__pdfSummary(new Uint8Array(data));
+  return page.evaluate(async b64 => {
+    const result = await window.__pdfSummary(Uint8Array.from(atob(b64), c => c.charCodeAt(0)));
     return { pageCount: result.pageCount, text: result.pages[0]?.text ?? '' };
-  }, [...bytes]);
+  }, toBase64(bytes));
 }
 async function savePdf() {
   const downloadPromise = page.waitForEvent('download', { timeout: 30000 });
@@ -42,8 +55,8 @@ async function savePdf() {
   return bytes;
 }
 async function reopen(bytes) {
-  return page.evaluate(async data => {
-    const file = new File([Uint8Array.from(data)], 'page-edits.pdf', { type: 'application/pdf' });
+  return page.evaluate(async b64 => {
+    const file = new File([Uint8Array.from(atob(b64), c => c.charCodeAt(0))], 'page-edits.pdf', { type: 'application/pdf' });
     const transfer = new DataTransfer(); transfer.items.add(file);
     const input = document.querySelector('#file-input');
     input.files = transfer.files;
@@ -56,7 +69,7 @@ async function reopen(bytes) {
         rect: item.rect ?? null, hasImage: !!item.image,
       })),
     };
-  }, [...bytes]);
+  }, toBase64(bytes));
 }
 
 try {
@@ -121,8 +134,8 @@ try {
 
   const edited = await pdfBytes();
   const latin = Buffer.from(edited).toString('latin1');
-  const imported = await page.evaluate(async data => (await window.__importFromPdf(new Uint8Array(data)))
-    .filter(a => a.pageEdit).map(a => ({ kind: a.kind, pageEdit: a.pageEdit, note: a.note, hasImage: !!a.image })), [...edited]);
+  const imported = await page.evaluate(async b64 => (await window.__importFromPdf(Uint8Array.from(atob(b64), c => c.charCodeAt(0))))
+    .filter(a => a.pageEdit).map(a => ({ kind: a.kind, pageEdit: a.pageEdit, note: a.note, hasImage: !!a.image })), toBase64(edited));
   check('PDF 读回三类标准批注及子类型', imported.length === 3
     && imported.some(a => a.kind === 'rect' && a.pageEdit === 'cover')
     && imported.some(a => a.kind === 'textbox' && a.pageEdit === 'text' && a.note.includes('中文'))
@@ -149,8 +162,8 @@ try {
     && reopened.annotations.filter(a => a.pageEdit).length === 3, JSON.stringify(reopened.annotations));
   check('重开后的中文文字与图片保留', reopened.annotations.some(a => a.pageEdit === 'text' && a.note.includes('中文'))
     && reopened.annotations.some(a => a.pageEdit === 'image' && a.hasImage));
-  const textRender = await page.evaluate(async data => {
-    const opened = await window.__openPdfForTest(new Uint8Array(data));
+  const textRender = await page.evaluate(async b64 => {
+    const opened = await window.__openPdfForTest(Uint8Array.from(atob(b64), c => c.charCodeAt(0)));
     const pdfPage = await opened.doc.getPage(1);
     const viewport = pdfPage.getViewport({ scale: 1.5 });
     const canvas = document.createElement('canvas');
@@ -169,7 +182,7 @@ try {
     const text = textContent.items.map(item => 'str' in item ? item.str : '').join('');
     await opened.destroy();
     return { dark, text };
-  }, [...saved]);
+  }, toBase64(saved));
   check('嵌入中文外观实际渲染出字形', textRender.dark > 80, `深色像素 ${textRender.dark}`);
   check('正文文本层不混入批注外观（真实文字存于批注 Contents）', !textRender.text.includes('PAGE EDIT 中文 2026'));
   const cmapText = savedLatin.slice(savedLatin.indexOf('beginbfchar'), savedLatin.indexOf('endbfchar'));
@@ -224,8 +237,8 @@ try {
   await page.waitForFunction(() => window.__sessionState().pageCount === 23, { timeout: 20000 });
   await page.waitForTimeout(700);
   const rewritten = await pdfBytes();
-  const rewriteVisual = await page.evaluate(async data => {
-    const opened = await window.__openPdfForTest(new Uint8Array(data));
+  const rewriteVisual = await page.evaluate(async b64 => {
+    const opened = await window.__openPdfForTest(Uint8Array.from(atob(b64), c => c.charCodeAt(0)));
     const pdfPage = await opened.doc.getPage(1);
     const viewport = pdfPage.getViewport({ scale: 1.5 });
     const canvas = document.createElement('canvas');
@@ -242,7 +255,7 @@ try {
     }
     await opened.destroy();
     return dark;
-  }, [...rewritten]);
+  }, toBase64(rewritten));
   check('整文重写后中文字体与外观仍有效', rewriteVisual > 80, `深色像素 ${rewriteVisual}`);
   const afterRewriteSave = await savePdf();
   check('整文重写后再次保存仍复用字体', (afterRewriteSave.toString('latin1').match(/\/FontFile2/g) ?? []).length === 1);

@@ -123,7 +123,7 @@ for (const file of ['test.pdf', 'large.pdf']) {
     for (let i = 0; i < 5; i++) {
       // Every page is carried through, so the measurement includes the whole page tree
       // and not an empty rebuild.
-      const plan = Array.from({ length: window.__viewer.pageCount }, (_, i) => ({ sourceIndex: i }));
+      const plan = Array.from({ length: window.__sessionState().pageCount }, (_, i) => ({ sourceIndex: i }));
       const started = performance.now();
       await window.__rewritePdf(plan);
       out.push(performance.now() - started);

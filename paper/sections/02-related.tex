@@ -44,15 +44,18 @@ paid in \S\ref{sec:pdf-layer}.
 
 \begin{table}[t]
   \centering
-  \caption{Dependencies. The application's only runtime dependency is the rendering engine.
-  Everything else is a build or verification tool and ships in no artefact.}
+  \caption{Dependencies. Four packages ship with the application, three of them added in
+  release 3.0; the rest are build or verification tools and ship in no artefact.}
   \label{tab:deps}
   \small
   \begin{tabular}{@{}llll@{}}
     \toprule
     Package & Role & Version & Licence \\
     \midrule
-    \texttt{pdfjs-dist} & rendering and text extraction & 5.x & Apache-2.0 \\
+    \texttt{pdfjs-dist} & rendering and text extraction & 6.2 & Apache-2.0 \\
+    \texttt{tesseract.js} & offline OCR \emph{(3.0)} & 7.0 & Apache-2.0 \\
+    \texttt{pkijs} & CMS/PKCS\#7 verification \emph{(3.0)} & 3.4 & BSD-3-Clause \\
+    \texttt{asn1js} & ASN.1 decoding for the verifier \emph{(3.0)} & 3.1 & BSD-3-Clause \\
     \midrule
     \multicolumn{4}{@{}l}{\emph{build and verification only}} \\
     \texttt{electron} & desktop host & 44.x & MIT \\

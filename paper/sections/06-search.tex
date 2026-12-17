@@ -56,13 +56,15 @@ re-running is the point. Saving under a name that already exists replaces it, so
 updates rather than accumulating near-duplicates, and an entry with no name or no query is
 dropped on read rather than repaired.
 
-\subsection{Form fields, without a form layer}
+\subsection{Form fields, and the form layer that followed}
 \label{sec:fields}
 
-The viewer highlights form fields --- tinting the rectangles of \texttt{/Widget} annotations so
-a reader can see where a form asks for input --- and does not claim to fill them. The
-distinction matters for the paper because it is the honest boundary of the feature: detecting
-a widget needs the page's annotation array, while filling one needs the field's own hierarchy
-(an \texttt{/AcroForm} dictionary, field types, appearance streams, calculation order and
-validation), which this application does not implement. Highlighting without filling is
-useful and truthful; a half-implemented form layer would be neither.
+Release 2.0 highlighted form fields --- tinting the rectangles of \texttt{/Widget} annotations
+so a reader can see where a form asks for input --- and did not fill them, for a reason the
+paper recorded because it was the honest boundary of the feature: detecting a widget needs the
+page's annotation array, while filling one needs the field's own hierarchy (an
+\texttt{/AcroForm} dictionary, field types, appearance streams, calculation order and
+validation). Release 3.0 adds that field layer for the common cases. Text, checkbox, radio,
+combo and list fields can be filled, reset and exchanged through JSON, XFDF or FDF, and the
+filling writes standard field values with generated appearances; XFA forms and JavaScript
+actions remain outside the scope (\S\ref{sec:extensions}, \S\ref{sec:limits}).

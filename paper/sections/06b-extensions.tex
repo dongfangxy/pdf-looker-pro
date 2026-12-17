@@ -1,0 +1,117 @@
+\section{Release 3.0: page edits, embedded text, and document work}
+\label{sec:extensions}
+
+The first version of this paper described release 2.0: a reader that could mark a page and
+write the marks into the file. Release 3.0 (December 2026) extends the same application in
+directions that look, at first, like separate features --- page decorations, Chinese text,
+optical character recognition, forms, signatures, attachments --- but that turn out to be
+tests of the same three invariants. Table~\ref{tab:30} says where each addition is written.
+This section is deliberately short: the additions are described to the depth needed to see
+how they reuse the writers, not as a feature list.
+
+\begin{table}[t]
+  \centering
+  \caption{What release 3.0 added, and where it lands in the file. Rows that write reuse the
+  writers of \S\ref{sec:pdf-layer}; rows that do not write leave the document untouched.}
+  \label{tab:30}
+  \small
+  \begin{tabular}{@{}lll@{}}
+    \toprule
+    Addition & Where it lives & Reuses \\
+    \midrule
+    White cover (page edit) & \texttt{/Square} annotation, \texttt{/PLP /PE} & \S\ref{sec:incremental} \\
+    Page text (page edit) & \texttt{/FreeText}, Unicode \texttt{/Contents} & \S\ref{sec:incremental}, \S\ref{sec:annot-model} \\
+    Page image (page edit) & \texttt{/Stamp} annotation, image appearance & \S\ref{sec:incremental} \\
+    Chinese annotation text & Type0/CIDFontType2, Identity-H, ToUnicode & appended font objects \\
+    AcroForm filling & widget values and appearance streams & annotation model \\
+    OCR & nothing written; text exported or copied & reads rendered pages \\
+    Signature verification & nothing written; digest and coverage report & read-only \\
+    Attachments, layers, properties & name tree, \texttt{/OCProperties}, \texttt{/Info} & appended objects \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Page edits become annotations}
+
+The first implementation of the page-decoration tools appended a private content layer to
+the page --- a flattened rectangle, text or image, marked \texttt{PLPE}. A flattened
+decoration is part of the page: it cannot be selected, moved or deleted, and a second save
+appended it again. That is the opening complaint of this paper one layer down, and the
+choice made in 3.0 follows from it. A white cover is now a \texttt{/Square} annotation, page
+text a \texttt{/FreeText}, a page image a \texttt{/Stamp}, each carrying a private
+\texttt{/PLP /PE} entry that tells this reader which specialised plain mark it is. Because
+they are annotations, the machinery of \S\ref{sec:incremental} applies to them unchanged:
+the \texttt{/Annots} rebuild, deletion by omission, undo and redo, the sidebar, and the page
+operations that carry annotations with their pages. A \texttt{/Square} written by any other
+application still reads as a rectangle; it is the private entry that makes it a cover here.
+Files whose decorations were already flattened by the former mechanism are not converted
+back --- they are page content now.
+
+\subsection{A Unicode font inside the annotation}
+
+Page text is stored as Unicode in the annotation's \texttt{/Contents} and drawn by a font
+embedded in the document. We write Droid Sans Fallback~\cite{droid}, Apache-2.0 licensed, as
+a \texttt{Type0} font with a \texttt{CIDFontType2} descendant: Identity-H encoding,
+CID-to-glyph mapping by identity, per-glyph widths, and a \texttt{ToUnicode} CMap so that a
+reader can copy the text back out. The program is embedded once as a \texttt{FontFile2}
+stream. Reading the widths and the glyph identifiers requires a small TrueType reader of our
+own --- another parser, like the PDF one, forced by having to write what a renderer will
+read.
+
+The whole font is appended on the first save of a document that contains Chinese page text,
+about 3.94\,MB, and later saves and whole-document rewrites reuse the objects through a
+private \texttt{/PLPUnicodeFont} entry. A document with Latin page text never carries the
+font at all. The treatment is deliberately narrow: flattening still writes appearance text
+in a standard Helvetica, so the flatten path does not yet use the embedded font; and
+another reader will parse the structures but its editing of a \texttt{/FreeText} with an
+embedded font depends on that reader.
+
+\subsection{OCR, read-only by construction}
+
+Optical character recognition uses tesseract.js~\cite{tesseractjs}, the LSTM WASM core and
+the English and Simplified Chinese models, all shipped inside the package --- about 23\,MB
+uncompressed, some 11\,MB in the compressed download. Recognition runs on a selected page
+range, through one serialised queue, with progress, per-page confidence, copy and UTF-8
+export. No page image leaves the machine: the worker and the models are local files.
+
+OCR reads rendered pages and never writes to the PDF. Its text is not inserted into the
+page's text layer. That keeps the writer's contract intact by construction: a recognition
+run cannot corrupt a document, and what it produces is text the user can copy or export.
+
+\subsection{Forms, signatures and structure}
+
+\textbf{Forms.} A field layer over the widget annotations fills common AcroForm fields ---
+text, checkbox, radio, combo box and list box --- writes values and generates appearance
+streams, resets fields, and exchanges data as JSON, XFDF and conventional FDF. Widgets were
+always annotations in this model (\S\ref{sec:fields} explained why highlighting them was
+not filling them); filling them is what closes that gap for the common cases without
+bringing in XFA or JavaScript actions. \textbf{Signatures.} A verifier parses the document's
+signature fields and checks detached CMS signatures
+(\texttt{adbe.pkcs7.detached}): the digest over the byte range the signature declares, the
+certificate chain as data, and whether the declared range covers the whole file. It is a
+verification tool, not a trust authority: it builds no trusted-root chain and checks no
+revocation, so a cryptographically valid signature by a self-signed certificate is reported
+as valid and untrusted in the same breath. \textbf{Structure.} Embedded attachments, optional
+content layers, document properties and Save As read and write the structures that make a
+PDF a container as well as a page; page copy and paste, page-image and text export, and
+local reading bookmarks are the same kind of work. Six further mark kinds --- polygon,
+polyline, cloud, free-form area and perimeter measurement, and a custom image stamp ---
+bring the annotation count to twenty-one and rejoin the round-trip machinery of
+\S\ref{sec:annot-model}.
+
+\subsection{What 3.0 cost, and what it did not change}
+
+The runtime dependencies went from one to four (Table~\ref{tab:deps}); the renderer bundle
+from 660.2\,kB to 1{,}224.5\,kB (334.9\,kB gzip); the portable download from 108\,MiB to
+128.9\,MiB; the application from 17{,}323 to 23{,}763 lines over 62 files, with the command
+count rising from 91 to 117. The three invariants did not move. The writer still drops the
+objects it produced last time before appending the current set; the rewrite still
+materialises what a page inherited; merging still renumbers every reference. The new kinds
+of writing went through the existing writers, which is the point the table makes.
+
+Three reliability changes are worth naming. On the desktop build a save now writes a
+temporary file next to the target, flushes it, and renames it into place --- restoring the
+previous file if the rename fails --- so a failed save cannot truncate the document. Saves
+are queued, so two requests cannot interleave their appends. And a page whose
+\texttt{/Annots} is itself an indirect reference to an array, rather than an inline array,
+is resolved before the writer filters it; the first version assumed the inline form.

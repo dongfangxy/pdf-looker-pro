@@ -3,10 +3,12 @@
 
 \subsection{What is asserted}
 
-The project has no unit-test pyramid. It has \textbf{31 suites of behavioural assertions},
-each of which drives the real application --- a real browser for the renderer, the real
-packaged executable for the desktop build --- and then asks questions of what it produced:
-pixels, bytes, and document model state.
+The project has no unit-test pyramid. It has \textbf{a fleet of behavioural suites}: 41
+result groups run by \texttt{npm test} (898 assertions with the optional encrypted sample
+present, 885 without), a separate 29-check desktop IPC suite, and 60 checks over three
+suites that drive the packaged executable. Each suite drives the real application --- a real
+browser for the renderer, the real packaged executable for the desktop build --- and then asks
+questions of what it produced: pixels, bytes, and document model state.
 
 The choice follows from where the defects were. In a system that parses, rewrites and
 re-parses a binary format, the interesting failure is rarely a wrong return value; it is a file
@@ -33,29 +35,34 @@ differently. The browser build exercises the code paths a web deployment would t
 packaged build is the only place where file dialogues, native menus, window geometry memory and
 the print path through the main process exist at all.
 
-The split, measured, is 734 assertions over 28 suites for the browser build and 55 over 3
-suites for the packaged application; Table~\ref{tab:suites} groups them.
+Measured with the encrypted sample present, the 41 browser-side result groups carry 898
+assertions, the desktop IPC suite 29 fault-injection checks, and the packaged application 60
+checks over three suites (the shell, desktop integration, and a real save through the packaged
+window). Table~\ref{tab:suites} groups them.
 
 \begin{table}[t]
   \centering
-  \caption{The verification suites, grouped. The per-suite breakdown is in the repository
-  (\texttt{paper/\allowbreak metrics/\allowbreak results.json}, produced by \texttt{tools/\allowbreak collect-metrics.mjs}).}
+  \caption{The verification suites of release 3.0, grouped. The per-suite breakdown is in the
+  repository (\texttt{paper/\allowbreak metrics/\allowbreak results.json}, produced by
+  \texttt{tools/\allowbreak collect-metrics.mjs}). The browser-side total assumes the optional
+  encrypted sample is supplied; without it \texttt{e2e-encrypted} prints \texttt{SKIP} and
+  the total is 40 groups and 885 assertions.}
   \label{tab:suites}
-  \small
+  \footnotesize
   \begin{tabular}{@{}lrr@{}}
     \toprule
     Group & Suites & Assertions \\
     \midrule
-    Foundations: resource container, embedded font, i18n packs & 3 & 78 \\
-    Reading and interface: layout, view modes, zoom, print, themes, tabs & 9 & 297 \\
-    PDF writing: incremental save, round trip, rewrite, page operations, merge & 8 & 202 \\
-    Annotations: author, stamp, reply, replace, flatten, summary, fields & 6 & 116 \\
+    Foundations and reading: container, font, i18n, layout, views, print, tabs & 13 & 349 \\
+    PDF writing: save, round trip, rewrite, page operations, merge, flatten, page edits & 9 & 232 \\
+    Annotations and document work: markup, stamps, replies, forms, OCR, signatures & 17 & 276 \\
     Search: in-document, saved & 2 & 41 \\
     \midrule
-    Browser build & 28 & 734 \\
-    Packaged application & 3 & 55 \\
+    Browser-side result groups & 41 & 898 \\
+    Desktop IPC checks & 1 & 29 \\
+    Packaged application & 3 & 60 \\
     \midrule
-    \textbf{Total} & \textbf{31} & \textbf{789} \\
+    \textbf{Total} & \textbf{45} & \textbf{987} \\
     \bottomrule
   \end{tabular}
 \end{table}
@@ -93,6 +100,15 @@ the product, and all three are worth recording because each produced a confident
         named the suite; nothing named the cause.
 \end{enumerate}
 
+\paragraph{What release 3.0 added to the suite.} The browser-side count rose from 28 groups
+and 734 assertions in 2.0 to 41 groups and 898 in 3.0; the packaged run from 55 to 60. The
+new groups do not only exercise new features. \texttt{e2e-page-edits} requires a cover, a
+text box and an image to remain selectable and deletable after a save and reopen, and
+repeated saves not to stack content layers; \texttt{e2e-ocr} requires recognition to finish
+with no external request; \texttt{e2e-signatures} flips a byte inside the signed range and
+requires the verifier to report a digest mismatch; \texttt{e2e-encrypted} requires the
+original encrypted file to be byte-identical after the image-only copy is exported.
+
 \paragraph{The limits of the harness.} Two are known and reported rather than papered over.
 Synthetic mouse-button events do not reach the packaged window through the automation layer, so
 the packaged suite asserts what the harness can prove (the tool is selectable, the region
@@ -103,7 +119,10 @@ passes when run alone, because it reads geometry a previous run wrote.
 \subsection{Reproducing the numbers}
 
 Every figure in this paper comes from a script in the repository, not from a notebook.
-\texttt{tools/\allowbreak collect-metrics.mjs} runs the 31 suites and parses each one's summary line into
+\texttt{tools/\allowbreak collect-metrics.mjs} runs the suites individually --- the 42 scripts
+of the \texttt{npm test} chain and the three packaged suites --- and parses each one's
+summary line into
 \texttt{paper/\allowbreak metrics/\allowbreak results.json}; \texttt{tools/\allowbreak benchmark.mjs} produces the timings in
 Table~\ref{tab:timings} and writes \texttt{paper/\allowbreak metrics/\allowbreak benchmark.json}. Both refuse to guess:
-a suite that fails is recorded as failing and a timing that cannot be taken is \texttt{null}.
+a suite that fails is recorded as failing, a suite that skips itself is recorded as skipped,
+and a timing that cannot be taken is \texttt{null}.

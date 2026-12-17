@@ -6,6 +6,7 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Version](https://img.shields.io/badge/version-3.0.0-green.svg)](CHANGELOG.md)
+[![arXiv](https://img.shields.io/badge/arXiv-2612.25222-b31b1b.svg)](https://arxiv.org/abs/2612.25222)
 [![Platform](https://img.shields.io/badge/platform-Windows-0078d4.svg)](#download)
 [![Electron](https://img.shields.io/badge/Electron-44-47848f.svg)](https://www.electronjs.org/)
 [![pdf.js](https://img.shields.io/badge/pdf.js-6.2-orange.svg)](https://mozilla.github.io/pdf.js/)
@@ -225,12 +226,14 @@ docs/            format documentation and design notes
 
 A systems paper describing the PDF writers, the annotation model and the verification
 methodology is in [`paper/`](paper/) — [read the PDF](paper/main.pdf), or the LaTeX source
-behind it. The preprint is published as [arXiv:2612.25222](https://arxiv.org/abs/2612.25222)
-(cs.HC; cross-listed cs.DL and cs.SE); it describes the system as of 2.0.0, and the 3.0
-additions are recorded in the changelog.
+behind it. It is published as [arXiv:2612.25222](https://arxiv.org/abs/2612.25222)
+(cs.HC; cross-listed cs.DL and cs.SE; CC BY 4.0). The second version (December 2026)
+describes release 3.0; the first (October 2026) describes 2.0. See [Citing](#citing).
 
 - [`docs/format-arpk.md`](docs/format-arpk.md) — the `.arpk` resource container format
 - [`docs/design-notes.md`](docs/design-notes.md) — decisions, pitfalls and how bugs were found
+- [`docs/RELEASE-3.0.0.md`](docs/RELEASE-3.0.0.md) — 3.0.0 release notes: page edits, embedded fonts, OCR, forms and signatures
+- [`docs/RELEASE-2.0.0.md`](docs/RELEASE-2.0.0.md) — 2.0.0 release notes
 - [`docs/RELEASE-1.0.0.md`](docs/RELEASE-1.0.0.md) — 1.0.0 release notes, including the size discussion
 - [`docs/PUBLISHING.md`](docs/PUBLISHING.md) — how to cut a release
 
@@ -258,6 +261,25 @@ Stated plainly, because a reader that hides its gaps is hard to trust:
 
 Issues and pull requests are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md). Please run
 the verification suites before opening a pull request.
+
+## Citing
+
+If the software or the paper is useful in your work, please cite the preprint:
+
+```bibtex
+@misc{zhang2026pdflookerpro,
+  title         = {PDF Looker Pro: an open-source annotating PDF reader and document editor},
+  author        = {Zhang, Chengxi},
+  year          = {2026},
+  eprint        = {2612.25222},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.HC},
+  doi           = {10.48550/arXiv.2612.25222},
+  url           = {https://arxiv.org/abs/2612.25222}
+}
+```
+
+The software itself is MIT licensed; see [LICENSE](LICENSE).
 
 ## Licence
 

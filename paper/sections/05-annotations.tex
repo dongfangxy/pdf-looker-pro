@@ -25,11 +25,13 @@ call sites.
 \subsection{Kinds and the dual representation}
 \label{sec:annot-model}
 
-Fifteen kinds are modelled. Twelve of them draw or carry text: highlight, underline,
-strikeout, \emph{replace text}, freehand ink, sticky note, rectangle, ellipse, arrow,
-typewriter (the original product's name for a free text box), callout text, and stamp --- where
-stamp takes one of six standard names. The remaining three are measurements: distance,
-perimeter and area.
+Twenty-one kinds are modelled. Eleven are markup or text: highlight, underline, strikeout,
+\emph{replace text}, freehand ink, sticky note, rectangle, ellipse, arrow, typewriter (the
+original product's name for a free text box) and callout text. Three are closed shapes with
+editable vertices --- polygon, polyline and cloud --- and two are stamps: one of six standard
+names, or a custom image. Five measure: distance, perimeter, area, and a free-form area and
+perimeter drawn as a polygon. Release 3.0 added six of these --- the three shapes, the two
+free-form measurements and the image stamp --- to the fifteen that 2.0 shipped.
 
 Each is written as a standard subtype, so that other readers display it:
 \texttt{/Highlight}, \texttt{/Underline}, \texttt{/StrikeOut}, \texttt{/Ink}, \texttt{/Text},
@@ -38,7 +40,10 @@ Each is written as a standard subtype, so that other readers display it:
 \texttt{/K} (the exact kind), \texttt{/W} (stroke width), \texttt{/D} (dash) and
 \texttt{/F} (font size). Readers that do not know \texttt{/PLP} ignore it; this one prefers it
 on load and falls back to inferring a kind from the subtype, which is how annotations made in
-other applications are displayed with sensible defaults.
+other applications are displayed with sensible defaults. The page edits of
+\S\ref{sec:extensions} add no subtype: a white cover, page text and a page image reuse
+\texttt{/Square}, \texttt{/FreeText} and \texttt{/Stamp}, told apart by a private
+\texttt{/PLP /PE} entry.
 
 \paragraph{The cost of two representations.} This duality is the model's weakest point and
 worth stating plainly. A third-party \texttt{/StrikeOut} with no \texttt{/PLP} becomes a

@@ -35,16 +35,25 @@ This list is the boundary of what the paper's claims cover.
         platform-specific, but the shell is not exercised elsewhere.
   \item \textbf{Encrypted documents are refused for writing.} They open for reading through the
         renderer; an annotation save against an encrypted file is rejected rather than
-        attempted.
+        attempted. Release 3.0 offers an image-only unencrypted copy instead --- page by page,
+        with no text layer, forms, links, bookmarks or attachments preserved.
   \item \textbf{Files grow with every save.} The incremental writer never rewrites the original
         bytes, so superseded objects remain as orphans. A compaction pass would need a
         whole-document rewrite and is not implemented.
-  \item \textbf{Flattening cannot encode text outside Latin-1.} The embedded appearance font is
-        a standard Helvetica; a flatten of Chinese or Greek annotation text renders as
-        placeholders. The summary feature avoids this by rendering pages instead of writing
-        text (\S\ref{sec:pdf-layer}).
-  \item \textbf{No form filling, digital signatures or OCR.} Form fields are highlighted, and
-        \S\ref{sec:fields} is explicit about why that is not the same as supporting forms.
+  \item \textbf{Flattening cannot encode text outside Latin-1.} The appearance text written by
+        flattening is still a standard Helvetica; a flatten of Chinese or Greek annotation
+        text renders as placeholders. Release 3.0 embeds a Unicode font for page text, but the
+        flatten path does not use it yet. The summary feature avoids the problem by rendering
+        pages instead of writing text (\S\ref{sec:pdf-layer}).
+  \item \textbf{Forms, recognition and signatures are bounded.} Form filling covers common
+        AcroForm fields with generated appearances; XFA, JavaScript actions and direct
+        page-object editing are not supported. OCR produces text to copy or export and is not
+        written back into the page's text layer. Signature support is verification of detached
+        CMS signatures only: no signing, no trusted-root chain building and no CRL/OCSP
+        revocation checking.
+  \item \textbf{Old flattened decorations cannot be converted back.} A page decoration
+        flattened by the former \texttt{PLPE} mechanism is page content now; 3.0 does not
+        recognise it as an annotation.
   \item \textbf{Replace text is written as \texttt{/StrikeOut}}. The format has no replace-text
         annotation type; another reader shows the strike and not the substitution, which is
         visible in the PDF and correct, and incomplete as a representation of the intent.
@@ -66,18 +75,24 @@ which is why the verification described here asks questions of pixels and bytes 
 return values, and why the paper reports the defects that reached a user as well as the ones
 the suites caught.
 
-The application is 17{,}323 lines of source over 47 files with one runtime dependency, MIT
+Release 3.0 is the same lesson in a different place. Page decorations that had been flattened
+into page content --- and therefore could not be selected, moved or deleted --- were brought
+back into the annotation model, and the writers did not have to change to accept them. When
+the boundary between ``the page'' and ``a mark on the page'' is drawn in the wrong place, care
+inside the wrong drawing does not fix it.
+
+The application is 23{,}763 lines of source over 62 files with four runtime dependencies, MIT
 licensed, and available with its tests and the scripts that rebuilt every figure here at \repo.
 
 \section*{Acknowledgements}
 
 The software described here was developed with the assistance of \textbf{DeepSeek AI} and of
 \textbf{DSH} (DeepSeek Harness), the agent harness built on it, and this preprint was
-researched, drafted and revised with the same assistance. The debt is not incidental to the
-result. The invariant that makes annotation deletion work (\S\ref{sec:incremental}), the
-decision to materialise inheritance before flattening a page tree (\S\ref{sec:rewrite}), and
-the harness defects recorded in \S\ref{sec:verification} were all arrived at in the course of
-that collaboration, and the manuscript was argued out the same way.
+researched, drafted and revised the same way. The debt is not incidental to the result: the
+invariant that makes annotation deletion work (\S\ref{sec:incremental}), the decision to
+materialise inheritance before flattening a page tree (\S\ref{sec:rewrite}), and the harness
+defects recorded in \S\ref{sec:verification} were arrived at in the course of that
+collaboration.
 
 It is in that spirit --- and because a program that expects its behaviour to be checked should
 let its readers check it --- that all of this software is released as open source, with nothing
@@ -85,9 +100,8 @@ held back. The disclosure is deliberate: a reader is entitled to know how a docu
 produced, as a reader of the source is entitled to see every line of it.
 
 The dual representation of \S\ref{sec:annotations}, the coordinate convention and the decision
-to write into the document rather than beside it came from using the software daily while
-building it. The pdf.js project~\cite{pdfjs} does the rendering; the writer's invariants were
-learned by breaking them.
+to write into the document rather than beside it came from using the software daily. The pdf.js
+project~\cite{pdfjs} does the rendering; the writer's invariants were learned by breaking them.
 
 I thank Liang Shengren, and this remarkable era, in which such an undertaking is within
 reach of one person with a laptop and a good interlocutor.

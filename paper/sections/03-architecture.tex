@@ -3,10 +3,12 @@
 
 The application is an Electron~\cite{electron} shell around a TypeScript renderer. The shell
 owns windows, the native menu, file dialogues and printing; the renderer owns everything
-else. The renderer is bundled by Vite~\cite{vite} into a single script of 660.2\,kB
-(197.8\,kB gzip) plus 26.1\,kB of CSS (6.0\,kB gzip). User-interface resources ---
+else. The renderer is bundled by Vite~\cite{vite} into a single script of 1{,}224.5\,kB
+(334.9\,kB gzip) plus 31.0\,kB of CSS (7.0\,kB gzip); pdf.js's worker is a second script of
+1{,}262.4\,kB. User-interface resources ---
 icons and strings that are not code --- are packed into a 19\,kB container with a format of
-the project's own, described in the repository.
+the project's own, described in the repository. The OCR models, worker and WASM core are
+static files served beside these scripts, not bundled into them (\S\ref{sec:eval}).
 
 \begin{figure}[t]
 \centering
@@ -68,10 +70,20 @@ resolve objects, but it does not expose byte offsets, object generations, or the
 an uncompressed object. All three are needed to write an incremental update: the offset is
 what a cross-reference entry holds, the generation is part of a reference, and copying an
 uncompressed object's bytes verbatim is both faster and safer than re-serialising a parse of
-it. The project therefore has its own lexer and parser (\texttt{src/pdf}, eight files), and
+it. The project therefore has its own lexer and parser (\texttt{src/pdf}, twelve files), and
 uses pdf.js strictly as a rasteriser and text extractor. The duplication is real --- two
 parsers over the same bytes --- and is the largest structural cost in the system; it buys
 independence from a renderer's internal model, which is the property the writers need.
+
+\paragraph{Release 3.0 adds three modules.} \texttt{src/forms} holds the AcroForm field
+model, appearance generation and the JSON/XFDF/FDF codecs; \texttt{src/ocr} wraps the
+tesseract.js worker; \texttt{src/signatures} verifies detached CMS signatures. They are
+clients of the layers below rather than new layers: widgets are annotations, so the form
+model sits on the annotation model; OCR reads rendered pages and writes nothing to the
+document; verification only reads. Inside the PDF layer four files are new --- a TrueType
+reader (\texttt{truetype.ts}), the Unicode appearance and CMap writer
+(\texttt{annotation-font.ts}), attachments and metadata --- and the three invariants of
+\S\ref{sec:pdf-layer} are unchanged by any of it.
 
 \paragraph{A page-space coordinate system of our own.} The renderer, the annotation model and
 the hit test all work in \emph{unrotated page space at scale 1, origin top-left, $y$ down}.
@@ -94,39 +106,41 @@ placed marks correctly at 100\,\% and nowhere else.
 
 \begin{table}[t]
   \centering
-  \caption{Source size. Lines are physical lines of \texttt{.ts}, \texttt{.mjs},
+  \caption{Source size, release 3.0. Lines are physical lines of \texttt{.ts}, \texttt{.mjs},
   \texttt{.cjs} and \texttt{.css}; blank lines and comments are included, so the figures
-  overstate logical code by roughly a fifth. Measured over the 47 application files and the
-  52 test and tooling files.}
+  overstate logical code by roughly a fifth. Measured over the 62 application files and the
+  72 test and tooling files.}
   \label{tab:modules}
   \small
   \begin{tabular}{@{}lrr@{}}
     \toprule
     Component & Files & Lines \\
     \midrule
-    PDF reader and writers (\texttt{src/pdf}) & 8 & 3{,}349 \\
-    Annotations (\texttt{src/annotations}) & 5 & 2{,}146 \\
-    Viewer (\texttt{src/viewer}) & 5 & 1{,}334 \\
-    UI, dialogs (\texttt{src/ui}) & 5 & 1{,}232 \\
-    Tools: find, measure, snapshot (\texttt{src/tools}) & 5 & 972 \\
-    i18n and command table (\texttt{src/i18n}) & 7 & 1{,}382 \\
-    Sidebar panels (\texttt{src/sidebar}) & 4 & 738 \\
-    Tabs and sessions (\texttt{src/tabs}) & 2 & 178 \\
+    PDF reader and writers (\texttt{src/pdf}) & 12 & 4{,}353 \\
+    Annotations (\texttt{src/annotations}) & 5 & 2{,}583 \\
+    Viewer (\texttt{src/viewer}) & 7 & 1{,}592 \\
+    UI, dialogs (\texttt{src/ui}) & 7 & 1{,}955 \\
+    Tools: find, measure, snapshot (\texttt{src/tools}) & 5 & 981 \\
+    i18n and command table (\texttt{src/i18n}) & 7 & 1{,}668 \\
+    Sidebar panels (\texttt{src/sidebar}) & 4 & 827 \\
+    Tabs and sessions (\texttt{src/tabs}) & 2 & 206 \\
     Saved searches (\texttt{src/search}) & 1 & 91 \\
-    Styles & 1 & 1{,}414 \\
-    Bootstrap (\texttt{main.ts}, \texttt{product.ts}) & 2 & 3{,}887 \\
-    Electron host (\texttt{main.cjs}, \texttt{preload.cjs}) & 2 & 600 \\
+    Forms, OCR, signatures, platform & 5 & 940 \\
+    Assets: resource container format (\texttt{src/assets}) & 2 & 616 \\
+    Styles & 1 & 1{,}556 \\
+    Bootstrap (\texttt{main.ts}, \texttt{product.ts}) & 2 & 5{,}581 \\
+    Electron host (\texttt{main.cjs}, \texttt{preload.cjs}) & 2 & 814 \\
     \midrule
-    \textbf{Application} & \textbf{47} & \textbf{17{,}323} \\
-    Tests and tooling (\texttt{tools/}) & 52 & 10{,}594 \\
+    \textbf{Application} & \textbf{62} & \textbf{23{,}763} \\
+    Tests and tooling (\texttt{tools/}) & 72 & 13{,}489 \\
     \bottomrule
   \end{tabular}
 \end{table}
 
-The 1{,}414 lines of CSS deserve a note: the application has four themes (light, dark, sepia,
+The 1{,}556 lines of CSS deserve a note: the application has four themes (light, dark, sepia,
 high contrast) driven by custom properties on a \texttt{data-theme} attribute, which is why
-the stylesheet is larger than several TypeScript modules. The 3{,}887-line bootstrap is the
-concentration of failure in this architecture --- 91 commands, their bindings, the menu
+the stylesheet is larger than several TypeScript modules. The 5{,}581-line bootstrap is the
+concentration of failure in this architecture --- 117 commands, their bindings, the menu
 descriptor, the debug hooks and the wiring of every module. It is also the file most likely to
 be touched by a change, and the one where an omission is silent: a command registered without a
 control appears in no menu and reports nothing.

@@ -6,6 +6,7 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Version](https://img.shields.io/badge/version-3.0.0-green.svg)](CHANGELOG.md)
+[![arXiv](https://img.shields.io/badge/arXiv-2612.25222-b31b1b.svg)](https://arxiv.org/abs/2612.25222)
 [![Platform](https://img.shields.io/badge/platform-Windows-0078d4.svg)](#下载)
 [![Electron](https://img.shields.io/badge/Electron-44-47848f.svg)](https://www.electronjs.org/)
 [![pdf.js](https://img.shields.io/badge/pdf.js-6.2-orange.svg)](https://mozilla.github.io/pdf.js/)
@@ -180,10 +181,12 @@ docs/            格式文档与设计笔记
 
 ## 文档
 
-描述 PDF 写入器、批注模型与验证方法的论文在 [`paper/`](paper/)：[阅读 PDF](paper/main.pdf)，或看它背后的 LaTeX 源码。预印本已发表为 [arXiv:2612.25222](https://arxiv.org/abs/2612.25222)（cs.HC；交叉 cs.DL、cs.SE），描述的是 2.0.0 时的系统，3.0 的新增见变更日志。
+描述 PDF 写入器、批注模型与验证方法的论文在 [`paper/`](paper/)：[阅读 PDF](paper/main.pdf)，或看它背后的 LaTeX 源码。预印本发表于 [arXiv:2612.25222](https://arxiv.org/abs/2612.25222)（cs.HC；交叉 cs.DL、cs.SE；CC BY 4.0）：第二版（2026 年 12 月）对应 3.0，第一版（2026 年 10 月）对应 2.0。引用见下文[引用](#引用)一节。
 
 - [`docs/format-arpk.md`](docs/format-arpk.md) — `.arpk` 资源容器格式
 - [`docs/design-notes.md`](docs/design-notes.md) — 设计取舍、踩过的坑、bug 是怎么被找出来的
+- [`docs/RELEASE-3.0.0.md`](docs/RELEASE-3.0.0.md) — 3.0.0 发布说明：页面编辑、嵌入字体、OCR、表单与签名
+- [`docs/RELEASE-2.0.0.md`](docs/RELEASE-2.0.0.md) — 2.0.0 发布说明
 - [`docs/RELEASE-1.0.0.md`](docs/RELEASE-1.0.0.md) — 1.0.0 发布说明，含体积问题的讨论
 - [`docs/PUBLISHING.md`](docs/PUBLISHING.md) — 如何发布新版本
 
@@ -205,6 +208,25 @@ docs/            格式文档与设计笔记
 ## 参与贡献
 
 欢迎提 Issue 和 Pull Request——见 [CONTRIBUTING.md](CONTRIBUTING.md)。提交前请先跑通验证套件。
+
+## 引用
+
+如果本软件或论文对你的工作有帮助，请引用这篇预印本：
+
+```bibtex
+@misc{zhang2026pdflookerpro,
+  title         = {PDF Looker Pro: an open-source annotating PDF reader and document editor},
+  author        = {Zhang, Chengxi},
+  year          = {2026},
+  eprint        = {2612.25222},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.HC},
+  doi           = {10.48550/arXiv.2612.25222},
+  url           = {https://arxiv.org/abs/2612.25222}
+}
+```
+
+软件本身采用 MIT 许可，见 [LICENSE](LICENSE)。
 
 ## 许可
 

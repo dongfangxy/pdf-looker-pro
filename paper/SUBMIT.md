@@ -186,6 +186,38 @@ reclassified it to cs.HC with cs.SE and cs.DL alongside. The paper is unchanged.
 
 Corrections after announcement go in as a **replacement** (v2), not a new submission.
 
+## 6. Version 2 — revised for release 3.0.0
+
+Version 1 was submitted on 18 October 2026 and announced in December 2026; it describes
+release 2.0.0. By December the application had moved on to 3.0.0 (OCR, AcroForm filling,
+CMS signature verification, page edits as annotations, an embedded Unicode font). Version 2
+brings the paper up to that state. The changes are deliberately additive:
+
+| Section | Change |
+|---|---|
+| Abstract | 3.0 in one paragraph; numbers to 898 assertions / 41 result groups / 60 packaged checks / 23,763 lines over 62 files |
+| §1 | second version stated; dependencies now four; a seventh contribution for 3.0; scope updated |
+| Table 1 | dependencies: tesseract.js 7.0, pkijs 3.4, asn1js 3.1 added; pdf.js 6.2 |
+| §3, Table 2 | module table for 3.0 (62 files, 23,763 lines); three new modules; bundle 1,224.5 kB |
+| §5 | twenty-one annotation kinds; the `/PLP /PE` page-edit marker |
+| §6.5 | the form layer that 3.0 added |
+| **§7 (new)** | release 3.0: page edits as annotations, the embedded font, OCR, forms, signatures, cost |
+| §8, Table 4 | 41 browser-side groups / 898 assertions, 29 IPC checks, 60 packaged checks |
+| §9, Tables 5–6 | sizes and timings re-measured on 3.0.0 |
+| §10 | limitations rewritten for what 3.0 does and does not do |
+| References | three added (Tesseract.js, PKI.js, Droid Sans Fallback) |
+
+No claim of version 1 was withdrawn; the invariant sections are unchanged.
+
+### To submit the replacement
+
+1. Upload `arxiv-submission.zip` through **Replace** on arXiv:2612.25222 (the archive is
+   rebuilt for v2; it compiles to 19 pages).
+2. Update the **Comments** field: `19 pages, 6 tables, 2 figures. Source code and
+   verification suites: https://github.com/dongfangxy/pdf-looker-pro`
+3. Paste `abstract.txt` (1,885 characters) into the abstract field.
+4. Title, author, ORCID, licence (CC BY 4.0) and categories stay as announced: cs.HC
+   primary, cs.DL and cs.SE cross-listed.
 
 ## Files
 

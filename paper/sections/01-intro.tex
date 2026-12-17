@@ -21,11 +21,14 @@ has to know what the previous save did. A writer that only appends is correct ex
 This paper reports what it took to build such a reader as a self-contained system:
 \textbf{PDF Looker Pro}, an MIT-licensed desktop application for Windows whose PDF layer
 --- parser, incremental writer, whole-document rewrite and merger --- is written from
-scratch in TypeScript. The only runtime dependency is pdf.js~\cite{pdfjs}, used for
-rasterisation and text extraction; the page model, the writers and the annotation model are
-the authors' own. The feature set follows that of a long-standing commercial Windows viewer
-for which development has ceased~\cite{pdfxchange}; there is no affiliation with it and no
-code in common.
+scratch in TypeScript. This is the second version of the paper: the first (October 2026)
+described release 2.0, whose only runtime dependency was pdf.js~\cite{pdfjs}, used for
+rasterisation and text extraction. Release 3.0 (December 2026) adds three more runtime
+dependencies --- tesseract.js for OCR~\cite{tesseractjs}, pkijs and asn1js for signature
+verification~\cite{pkijs} --- confined to the two features that name them; the page model,
+the writers and the annotation model remain the authors' own. The feature set follows that
+of a long-standing commercial Windows viewer for which development has ceased~\cite{pdfxchange};
+there is no affiliation with it and no code in common.
 
 \paragraph{Contributions.} We claim no new algorithm. The contributions are an account of
 the invariants that a system of this kind must satisfy, the design that satisfies them, and a
@@ -64,19 +67,31 @@ verification methodology with an honest record of what it caught and what it mis
         glyphs by construction, guarded by a comparison against the strings the index was
         built from.
 
-  \item \textbf{A dual-target verification methodology} (\S\ref{sec:verification}): 789
-        behavioural assertions over 31 suites, 734 driving a browser build and 55 driving the
-        packaged Electron application as a real executable, with a case study of a defect the
-        second target caught and of three defects the authors introduced into the harness
-        itself.
+  \item \textbf{A dual-target verification methodology} (\S\ref{sec:verification}): 898
+        behavioural assertions over 41 result groups, 29 desktop IPC checks and 60 checks
+        driving the packaged Electron application as a real executable, with a case study of
+        a defect the second target caught and of three defects the authors introduced into
+        the harness itself.
+
+  \item \textbf{The same invariants under three new kinds of writing}
+        (\S\ref{sec:extensions}). Release 3.0 turns the page decorations --- a white cover,
+        page text, a page image --- into ordinary annotations, so that they can be selected,
+        moved and deleted like any mark; embeds a Unicode font in the document so that
+        Chinese page text survives a round trip; and adds AcroForm filling, offline OCR and
+        detached CMS signature verification. The writer's contract does not change to
+        accommodate them, which is the claim the extension tests.
 \end{enumerate}
 
 \paragraph{Scope.} The paper describes a desktop application, not a library or a format
-extension. It does not claim conformance to any profile of ISO 32000~\cite{iso32000}, does not
-handle encrypted documents for writing, and does not implement forms, digital signatures or
-optical character recognition. Section~\ref{sec:limits} lists the limitations in full; we
-regard that list as a deliverable, not a disclaimer.
+extension. It does not claim conformance to any profile of ISO 32000~\cite{iso32000};
+encrypted documents are read but refused for in-place writing, with an image-only copy
+offered instead; and forms, OCR and signatures are covered only as far as
+\S\ref{sec:extensions} says --- there is no signature creation, no trusted-root chain and
+no OCR write-back. Section~\ref{sec:limits} lists the limitations in full; we regard that
+list as a deliverable, not a disclaimer.
 
 \paragraph{Availability.} Source, tests, build scripts and the measurement scripts that
 produced every number in this paper are at \repo, MIT licensed. The packaged Windows build is
-published as a release artefact of the same repository.
+published as a release artefact of the same repository. The first version of this preprint
+is archived as \href{https://arxiv.org/abs/2612.25222v1}{arXiv:2612.25222v1}; this revision
+is its second version.

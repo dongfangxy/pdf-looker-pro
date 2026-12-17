@@ -1,228 +1,373 @@
 {
-  "measuredAt": "2026-10-18T10:48:25.164Z",
+  "measuredAt": "2026-12-17T06:31:54.171Z",
   "node": "v24.19.0",
-  "suites": 31,
-  "browserSuites": 28,
-  "browserAssertions": 734,
+  "resultGroups": 41,
+  "skippedSuites": [],
+  "browserAssertions": 898,
+  "ipcSuites": 1,
+  "ipcAssertions": 29,
   "packagedSuites": 3,
-  "packagedAssertions": 55,
+  "packagedAssertions": 60,
   "failures": 0,
   "detail": [
     {
       "suite": "test-container",
       "passed": 38,
       "failed": 0,
-      "seconds": 0.1,
+      "skipped": false,
+      "seconds": 0.2,
       "kind": "browser"
     },
     {
       "suite": "test-font",
       "passed": 11,
       "failed": 0,
-      "seconds": 3,
+      "skipped": false,
+      "seconds": 4,
       "kind": "browser"
     },
     {
       "suite": "e2e",
       "passed": 45,
       "failed": 0,
-      "seconds": 13.7,
+      "skipped": false,
+      "seconds": 14.4,
       "kind": "browser"
     },
     {
       "suite": "e2e-i18n",
       "passed": 47,
       "failed": 0,
-      "seconds": 8,
+      "skipped": false,
+      "seconds": 9.2,
       "kind": "browser"
     },
     {
       "suite": "e2e-resources",
       "passed": 29,
       "failed": 0,
-      "seconds": 5.8,
+      "skipped": false,
+      "seconds": 7.1,
       "kind": "browser"
     },
     {
       "suite": "e2e-p5",
       "passed": 41,
       "failed": 0,
-      "seconds": 13.2,
+      "skipped": false,
+      "seconds": 15.2,
       "kind": "browser"
     },
     {
       "suite": "e2e-settings",
       "passed": 30,
       "failed": 0,
-      "seconds": 11.6,
+      "skipped": false,
+      "seconds": 13.3,
       "kind": "browser"
     },
     {
       "suite": "e2e-ux",
       "passed": 36,
       "failed": 0,
-      "seconds": 15.9,
+      "skipped": false,
+      "seconds": 17.9,
       "kind": "browser"
     },
     {
       "suite": "e2e-tabs",
       "passed": 21,
       "failed": 0,
-      "seconds": 17.2,
+      "skipped": false,
+      "seconds": 19.3,
+      "kind": "browser"
+    },
+    {
+      "suite": "e2e-session-safety",
+      "passed": 11,
+      "failed": 0,
+      "skipped": false,
+      "seconds": 20.5,
+      "kind": "browser"
+    },
+    {
+      "suite": "e2e-session-race",
+      "passed": 4,
+      "failed": 0,
+      "skipped": false,
+      "seconds": 14.9,
       "kind": "browser"
     },
     {
       "suite": "e2e-styles",
       "passed": 18,
       "failed": 0,
-      "seconds": 12.8,
+      "skipped": false,
+      "seconds": 14.8,
       "kind": "browser"
     },
     {
       "suite": "e2e-viewmodes",
       "passed": 28,
       "failed": 0,
-      "seconds": 17.2,
+      "skipped": false,
+      "seconds": 19.4,
       "kind": "browser"
     },
     {
       "suite": "e2e-print-loupe",
       "passed": 31,
       "failed": 0,
-      "seconds": 10.3,
+      "skipped": false,
+      "seconds": 12.1,
       "kind": "browser"
     },
     {
       "suite": "e2e-pdfwrite",
       "passed": 39,
       "failed": 0,
-      "seconds": 4.7,
+      "skipped": false,
+      "seconds": 6.6,
       "kind": "browser"
     },
     {
       "suite": "e2e-pdfroundtrip",
       "passed": 18,
       "failed": 0,
-      "seconds": 5.2,
+      "skipped": false,
+      "seconds": 6.4,
       "kind": "browser"
     },
     {
       "suite": "e2e-rewrite",
       "passed": 32,
       "failed": 0,
-      "seconds": 4.9,
+      "skipped": false,
+      "seconds": 7.3,
       "kind": "browser"
     },
     {
       "suite": "e2e-pageops",
       "passed": 27,
       "failed": 0,
-      "seconds": 31,
+      "skipped": false,
+      "seconds": 33,
       "kind": "browser"
     },
     {
       "suite": "e2e-newdoc",
       "passed": 22,
       "failed": 0,
-      "seconds": 20.7,
+      "skipped": false,
+      "seconds": 22.6,
       "kind": "browser"
     },
     {
       "suite": "e2e-merge",
       "passed": 26,
       "failed": 0,
-      "seconds": 11.7,
+      "skipped": false,
+      "seconds": 14,
       "kind": "browser"
     },
     {
       "suite": "e2e-fields",
       "passed": 21,
       "failed": 0,
-      "seconds": 14,
+      "skipped": false,
+      "seconds": 15.7,
       "kind": "browser"
     },
     {
-      "suite": "e2e-replace",
-      "passed": 20,
+      "suite": "e2e-form-fill",
+      "passed": 6,
       "failed": 0,
-      "seconds": 8.7,
-      "kind": "browser"
-    },
-    {
-      "suite": "e2e-flatten",
-      "passed": 17,
-      "failed": 0,
-      "seconds": 12.8,
-      "kind": "browser"
-    },
-    {
-      "suite": "e2e-author",
-      "passed": 13,
-      "failed": 0,
-      "seconds": 7.6,
-      "kind": "browser"
-    },
-    {
-      "suite": "e2e-stamp",
-      "passed": 26,
-      "failed": 0,
-      "seconds": 14.7,
-      "kind": "browser"
-    },
-    {
-      "suite": "e2e-replies",
-      "passed": 19,
-      "failed": 0,
-      "seconds": 6.6,
-      "kind": "browser"
-    },
-    {
-      "suite": "e2e-summary",
-      "passed": 17,
-      "failed": 0,
-      "seconds": 16.5,
-      "kind": "browser"
-    },
-    {
-      "suite": "e2e-search",
-      "passed": 22,
-      "failed": 0,
-      "seconds": 17.8,
-      "kind": "browser"
-    },
-    {
-      "suite": "e2e-savedsearch",
-      "passed": 19,
-      "failed": 0,
-      "seconds": 27.2,
+      "skipped": false,
+      "seconds": 9.2,
       "kind": "browser"
     },
     {
       "suite": "e2e-save-reopen",
       "passed": 21,
       "failed": 0,
-      "seconds": 17.2,
+      "skipped": false,
+      "seconds": 19.3,
       "kind": "browser"
     },
     {
-      "suite": "e2e-electron",
-      "passed": 26,
+      "suite": "e2e-form-fdf",
+      "passed": 9,
       "failed": 0,
-      "seconds": 7.5,
+      "skipped": false,
+      "seconds": 7.6,
+      "kind": "browser"
+    },
+    {
+      "suite": "e2e-replace",
+      "passed": 20,
+      "failed": 0,
+      "skipped": false,
+      "seconds": 10.4,
+      "kind": "browser"
+    },
+    {
+      "suite": "e2e-flatten",
+      "passed": 17,
+      "failed": 0,
+      "skipped": false,
+      "seconds": 15.3,
+      "kind": "browser"
+    },
+    {
+      "suite": "e2e-author",
+      "passed": 13,
+      "failed": 0,
+      "skipped": false,
+      "seconds": 9.6,
+      "kind": "browser"
+    },
+    {
+      "suite": "e2e-stamp",
+      "passed": 28,
+      "failed": 0,
+      "skipped": false,
+      "seconds": 17.3,
+      "kind": "browser"
+    },
+    {
+      "suite": "e2e-page-edits",
+      "passed": 30,
+      "failed": 0,
+      "skipped": false,
+      "seconds": 34.1,
+      "kind": "browser"
+    },
+    {
+      "suite": "e2e-polygons",
+      "passed": 22,
+      "failed": 0,
+      "skipped": false,
+      "seconds": 12,
+      "kind": "browser"
+    },
+    {
+      "suite": "e2e-free-measure-image",
+      "passed": 12,
+      "failed": 0,
+      "skipped": false,
+      "seconds": 11.7,
+      "kind": "browser"
+    },
+    {
+      "suite": "e2e-attachments",
+      "passed": 15,
+      "failed": 0,
+      "skipped": false,
+      "seconds": 15.3,
+      "kind": "browser"
+    },
+    {
+      "suite": "e2e-layers",
+      "passed": 7,
+      "failed": 0,
+      "skipped": false,
+      "seconds": 12,
+      "kind": "browser"
+    },
+    {
+      "suite": "e2e-saveas-metadata",
+      "passed": 13,
+      "failed": 0,
+      "skipped": false,
+      "seconds": 9.5,
+      "kind": "browser"
+    },
+    {
+      "suite": "e2e-ocr",
+      "passed": 11,
+      "failed": 0,
+      "skipped": false,
+      "seconds": 12.3,
+      "kind": "browser"
+    },
+    {
+      "suite": "e2e-signatures",
+      "passed": 9,
+      "failed": 0,
+      "skipped": false,
+      "seconds": 13.5,
+      "kind": "browser"
+    },
+    {
+      "suite": "e2e-replies",
+      "passed": 19,
+      "failed": 0,
+      "skipped": false,
+      "seconds": 8.9,
+      "kind": "browser"
+    },
+    {
+      "suite": "e2e-summary",
+      "passed": 17,
+      "failed": 0,
+      "skipped": false,
+      "seconds": 17.4,
+      "kind": "browser"
+    },
+    {
+      "suite": "e2e-search",
+      "passed": 22,
+      "failed": 0,
+      "skipped": false,
+      "seconds": 18.2,
+      "kind": "browser"
+    },
+    {
+      "suite": "e2e-savedsearch",
+      "passed": 19,
+      "failed": 0,
+      "skipped": false,
+      "seconds": 28.3,
+      "kind": "browser"
+    },
+    {
+      "suite": "e2e-encrypted",
+      "passed": 13,
+      "failed": 0,
+      "skipped": false,
+      "seconds": 17.4,
+      "kind": "browser"
+    },
+    {
+      "suite": "test-desktop-ipc",
+      "passed": 29,
+      "failed": 0,
+      "skipped": false,
+      "seconds": 3.2,
+      "kind": "ipc"
+    },
+    {
+      "suite": "e2e-electron",
+      "passed": 28,
+      "failed": 0,
+      "skipped": false,
+      "seconds": 11,
       "kind": "packaged"
     },
     {
       "suite": "e2e-desktop",
-      "passed": 21,
+      "passed": 24,
       "failed": 0,
-      "seconds": 46.4,
+      "skipped": false,
+      "seconds": 49.5,
       "kind": "packaged"
     },
     {
       "suite": "e2e-save",
       "passed": 8,
       "failed": 0,
-      "seconds": 8.2,
+      "skipped": false,
+      "seconds": 9.2,
       "kind": "packaged"
     }
   ]

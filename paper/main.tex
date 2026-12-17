@@ -63,7 +63,7 @@
   ORCID \href{https://orcid.org/0000-0002-3130-6497}{0000-0002-3130-6497}\\
   \small\url{https://dongfangxy.github.io/}
 }
-\date{October 2026}
+\date{December 2026}
 
 \begin{document}
 \maketitle
@@ -74,27 +74,29 @@ Portable Document Format (PDF) readers are abundant, but open-source readers tha
 \emph{write} into a PDF rather than beside it are not: most either render the page and keep
 annotations in a sidecar, or depend on a large commercial-grade engine. This paper
 describes \textbf{PDF Looker Pro}, a desktop PDF reader, annotator and page editor whose
-PDF layer is written from scratch in TypeScript and whose only runtime dependency is the
-pdf.js rendering engine. We report the engineering rather than a new algorithm, because the
-interesting failures in this kind of system are invariants that are easy to state and easy
-to violate. Three are examined in detail: an incremental annotation writer must rebuild a
-page's \texttt{/Annots} from ``existing minus replaced, plus new'' or it will duplicate
-every annotation on every save and resurrect every deleted one; a whole-document rewrite
-must materialise attributes a page previously inherited, or flattening the page tree
-silently resizes and reorients it; and merging two documents must renumber every reference
-in the incoming object graph while copying stream bytes verbatim. The annotation model
-keeps two representations of each mark, a standard subtype for interoperability and a
-private dictionary for lossless round-tripping, and the paper is explicit about the cost of
-that duality. The system is verified by 789 behavioural assertions over 31 suites --- 734 against the
-browser build and 55 against the packaged application --- and we report the defects that
-methodology caught, including one the authors introduced into the harness itself, together
-with the case in which it gave a false sense of coverage. The application is 17{,}323 lines of source over 47 files,
-MIT licensed, and publicly available.
+PDF layer is written from scratch in TypeScript. Rendering is delegated to pdf.js; release
+3.0 added tesseract.js (offline OCR) and pkijs/asn1js (signature verification). We
+report the engineering rather than a new algorithm: the interesting failures here are
+invariants that are easy to state and easy to violate. Three are examined: an incremental
+annotation writer must rebuild a page's \texttt{/Annots} from ``existing minus replaced,
+plus new'' or it will duplicate every annotation on every save and resurrect every deleted
+one; a whole-document rewrite must materialise attributes a page previously inherited, or
+flattening the page tree silently resizes and reorients it; merging two documents must
+renumber every reference in the incoming object graph while copying stream bytes verbatim.
+Each mark is written twice --- a standard subtype for interoperability, a private
+dictionary for lossless round-tripping --- and the paper is explicit about the cost of that
+duality. Release 3.0 turns page edits into ordinary annotations, embeds a Unicode font so
+Chinese page text survives a round trip, and adds AcroForm filling and detached CMS
+signature verification. Verification rests on 898 behavioural assertions over 41 result
+groups and 29 desktop IPC checks --- 885 without the optional encrypted sample --- plus 60
+packaged-application checks. We report the defects this caught, including
+ones the authors put into the harness, and a case where it gave a false sense of coverage.
+The application is 23{,}763 lines over 62 files, MIT licensed, and publicly available.
 \end{abstract}
 
 \vspace{0.4em}
 \noindent\textbf{Keywords:} PDF, document formats, annotation, incremental update,
-software verification, Electron
+embedded fonts, software verification, Electron
 
 \input{sections/01-intro}
 \input{sections/02-related}
@@ -102,6 +104,7 @@ software verification, Electron
 \input{sections/04-pdf-layer}
 \input{sections/05-annotations}
 \input{sections/06-search}
+\input{sections/06b-extensions}
 \input{sections/07-verification}
 \input{sections/08-evaluation}
 \input{sections/09-discussion}
