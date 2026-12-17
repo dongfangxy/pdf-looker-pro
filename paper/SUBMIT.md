@@ -161,18 +161,30 @@ institutional address `cxzhang@jiangnan.edu.cn` resolved it: the groups became
 `eess, cs, and math`, `cs` appeared in the archive list, and the second submission went
 through in one pass.
 
-### What happens next
+### Before the identifier was assigned
 
 arXiv assigns the identifier at announcement, not at submission. Until then the user page
 shows `submit/8247580` with status `submitted`, and the submission can still be revised or
 unsubmitted. Moderation typically takes a day or two.
 
-Once the identifier appears (`arXiv:2610.XXXXX`):
+### Announced: arXiv:2612.25222
 
-- add it to the repository's `README.md`, `README.zh-CN.md` and `docs/RELEASE-2.0.0.md`;
-- the citable DOI is `10.48550/arXiv.2610.XXXXX`;
-- corrections after announcement go in as a **replacement** (a new version), not a new
-  submission.
+arXiv assigned the identifier at announcement on **2026-12-17**. The abstract page is
+<https://arxiv.org/abs/2612.25222>; the citable DOI is
+<https://doi.org/10.48550/arXiv.2612.25222>.
+
+| Field | As announced |
+|---|---|
+| Identifier | arXiv:2612.25222 (v1, submitted 18 Oct 2026) |
+| Primary | cs.HC — Human-Computer Interaction |
+| Cross-lists | cs.DL — Digital Libraries; cs.SE — Software Engineering |
+| Licence | CC BY 4.0 |
+| Length | 15 pages, 2 figures, 5 tables |
+
+As submitted the primary category was cs.SE with cs.HC cross-listed; moderation
+reclassified it to cs.HC with cs.SE and cs.DL alongside. The paper is unchanged.
+
+Corrections after announcement go in as a **replacement** (v2), not a new submission.
 
 
 ## Files

@@ -53,3 +53,9 @@ The GitHub Actions release workflow rebuilds the application, generates fixtures
 - Windows portable build only; there is no installer or code-signing certificate, so SmartScreen may warn on first launch.
 
 See [CHANGELOG.md](https://github.com/dongfangxy/pdf-looker-pro/blob/main/CHANGELOG.md) for the detailed change and verification history.
+
+## Release artefact
+
+`PDFLookerPro-portable.exe` — 135,190,848 bytes (128.93 MiB), SHA-256
+`eb9f915594a931cd0dd2d0b8699228a7cddb809f4a5b0c3cbd3b8f96428427d2`. Built by the Release
+workflow on GitHub Actions from tag `v3.0.0`.

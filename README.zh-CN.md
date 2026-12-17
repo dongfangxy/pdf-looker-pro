@@ -83,7 +83,7 @@ PDF Looker Pro 是一个界面完全自研的桌面 PDF 阅读器。渲染使用
 
 > ### 关于体积
 >
-> 当前便携版大约 **128 MiB（134 MB）**。其中大部分仍是 Electron 运行时；界面代码约 1.2 MB，
+> 当前便携版大约 **129 MiB（135 MB）**。其中大部分仍是 Electron 运行时；界面代码约 1.2 MB，
 > 随包 OCR 模型、worker 与 WASM 核心约 23 MB（未压缩），使便携包较加入 OCR 前增大约 11 MB。
 >
 > **压缩体积仍是后续路线上的重要事项**。具体机会写在
@@ -180,7 +180,7 @@ docs/            格式文档与设计笔记
 
 ## 文档
 
-描述 PDF 写入器、批注模型与验证方法的论文在 [`paper/`](paper/)：[阅读 PDF](paper/main.pdf)，或看它背后的 LaTeX 源码。
+描述 PDF 写入器、批注模型与验证方法的论文在 [`paper/`](paper/)：[阅读 PDF](paper/main.pdf)，或看它背后的 LaTeX 源码。预印本已发表为 [arXiv:2612.25222](https://arxiv.org/abs/2612.25222)（cs.HC；交叉 cs.DL、cs.SE），描述的是 2.0.0 时的系统，3.0 的新增见变更日志。
 
 - [`docs/format-arpk.md`](docs/format-arpk.md) — `.arpk` 资源容器格式
 - [`docs/design-notes.md`](docs/design-notes.md) — 设计取舍、踩过的坑、bug 是怎么被找出来的

@@ -62,7 +62,7 @@ and runs the packaged suites.
 
 ## A note on the download size
 
-The 2.0.0 build is about 108 MB, almost entirely the Electron runtime. Reducing it is the
-first roadmap item; `docs/RELEASE-2.0.0.md` lists the specific opportunities and how much
-each is expected to save. Record the new size in the changelog when it changes, so the
-trend is visible.
+The 3.0.0 build is about 129 MiB (135.2 MB), and most of it is still the Electron runtime.
+The offline OCR models, worker and WASM core added in 3.0.0 account for roughly 11 MB of
+the download; `docs/RELEASE-2.0.0.md` and `docs/RELEASE-3.0.0.md` record the size
+discussion. Record the new size in the changelog when it changes, so the trend is visible.

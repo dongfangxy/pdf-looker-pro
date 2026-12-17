@@ -116,7 +116,7 @@ It is a portable build: no installer, no registry entries, just run it.
 
 > ### A note on the download size
 >
-> The current portable build is around **128 MiB (134 MB)**. Most of that is still the
+> The current portable build is around **129 MiB (135 MB)**. Most of that is still the
 > Electron runtime; the UI bundle is about 1.2 MB, while the bundled OCR models, worker
 > and WASM core take about 23 MB uncompressed and add roughly 11 MB to the compressed
 > portable download.
@@ -219,7 +219,9 @@ docs/            format documentation and design notes
 
 A systems paper describing the PDF writers, the annotation model and the verification
 methodology is in [`paper/`](paper/) — [read the PDF](paper/main.pdf), or the LaTeX source
-behind it.
+behind it. The preprint is published as [arXiv:2612.25222](https://arxiv.org/abs/2612.25222)
+(cs.HC; cross-listed cs.DL and cs.SE); it describes the system as of 2.0.0, and the 3.0
+additions are recorded in the changelog.
 
 - [`docs/format-arpk.md`](docs/format-arpk.md) — the `.arpk` resource container format
 - [`docs/design-notes.md`](docs/design-notes.md) — decisions, pitfalls and how bugs were found
