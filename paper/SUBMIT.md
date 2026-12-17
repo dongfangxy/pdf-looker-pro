@@ -219,6 +219,22 @@ No claim of version 1 was withdrawn; the invariant sections are unchanged.
 4. Title, author, ORCID, licence (CC BY 4.0) and categories stay as announced: cs.HC
    primary, cs.DL and cs.SE cross-listed.
 
+### Submitted
+
+Submitted **2026-12-17** as replacement `submit/8545058` (Replacement of 2612.25222);
+the account page reports status `submitted`. At the time of writing the abstract page
+still shows v1 and the submission history lists only v1 --- the replacement appears after
+arXiv announces it.
+
+- arXiv compiled the uploaded archive with pdflatex (TeX Live 2025): 19 pages.
+- The preview PDF was inspected: December 2026, 898 assertions, 23,763 lines, §7 present.
+- arXiv's metadata field rejected six typographic characters in the LaTeX abstract (two
+  curly quotes, four em dashes), so `abstract.txt` is the ASCII form (1,881 characters);
+  the PDF keeps the LaTeX punctuation.
+- Comments: `19 pages, 6 tables, 2 figures. Source code and verification suites:
+  https://github.com/dongfangxy/pdf-looker-pro`.
+- Categories as announced: cs.HC primary; cs.DL, cs.SE cross-listed. Licence CC BY 4.0.
+
 ## Files
 
 | File | Use |

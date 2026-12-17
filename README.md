@@ -227,8 +227,9 @@ docs/            format documentation and design notes
 A systems paper describing the PDF writers, the annotation model and the verification
 methodology is in [`paper/`](paper/) — [read the PDF](paper/main.pdf), or the LaTeX source
 behind it. It is published as [arXiv:2612.25222](https://arxiv.org/abs/2612.25222)
-(cs.HC; cross-listed cs.DL and cs.SE; CC BY 4.0). The second version (December 2026)
-describes release 3.0; the first (October 2026) describes 2.0. See [Citing](#citing).
+(cs.HC; cross-listed cs.DL and cs.SE; CC BY 4.0). Version 1 (October 2026) describes
+release 2.0. Version 2, revised for release 3.0, was submitted in December 2026 and will
+appear at the same identifier once announced. See [Citing](#citing).
 
 - [`docs/format-arpk.md`](docs/format-arpk.md) — the `.arpk` resource container format
 - [`docs/design-notes.md`](docs/design-notes.md) — decisions, pitfalls and how bugs were found

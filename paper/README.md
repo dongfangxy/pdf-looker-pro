@@ -3,8 +3,9 @@
 A systems paper describing the application, its PDF writers and the verification methodology.
 
 **Published as [arXiv:2612.25222](https://arxiv.org/abs/2612.25222) — CC BY 4.0.**
-Version 1 (October 2026) describes release 2.0.0. Version 2 (December 2026, this tree)
-describes release 3.0.0.
+Version 1 (October 2026) describes release 2.0.0. Version 2 (this tree, revised for
+release 3.0.0) was submitted as a replacement on 2026-12-17 and is awaiting announcement;
+until it is announced the abstract page still shows version 1.
 
 ## Files
 
@@ -90,7 +91,9 @@ a new submission:
 
    - **Comments** — `19 pages, 6 tables, 2 figures. Source code and verification suites:
      https://github.com/dongfangxy/pdf-looker-pro`
-   - **Abstract** — `paper/abstract.txt` (1,885 characters; the arXiv field takes plain text)
+   - **Abstract** — `paper/abstract.txt` (1,881 characters; the arXiv field takes plain text
+     and rejects typographic quotes and dashes, so this file is the ASCII form of the
+     abstract; the PDF keeps the LaTeX punctuation)
    - Title, author, ORCID, licence (CC BY 4.0) and the categories are unchanged from v1:
      primary `cs.HC`, cross-listed `cs.DL` and `cs.SE`. (The v1 submission asked for primary
      `cs.SE` with `cs.HC` cross-listed; arXiv moderation announced it as `cs.HC` with

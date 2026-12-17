@@ -181,7 +181,7 @@ docs/            格式文档与设计笔记
 
 ## 文档
 
-描述 PDF 写入器、批注模型与验证方法的论文在 [`paper/`](paper/)：[阅读 PDF](paper/main.pdf)，或看它背后的 LaTeX 源码。预印本发表于 [arXiv:2612.25222](https://arxiv.org/abs/2612.25222)（cs.HC；交叉 cs.DL、cs.SE；CC BY 4.0）：第二版（2026 年 12 月）对应 3.0，第一版（2026 年 10 月）对应 2.0。引用见下文[引用](#引用)一节。
+描述 PDF 写入器、批注模型与验证方法的论文在 [`paper/`](paper/)：[阅读 PDF](paper/main.pdf)，或看它背后的 LaTeX 源码。预印本发表于 [arXiv:2612.25222](https://arxiv.org/abs/2612.25222)（cs.HC；交叉 cs.DL、cs.SE；CC BY 4.0）：第一版（2026 年 10 月）对应 2.0；为 3.0 修订的第二版已于 2026 年 12 月提交，公告后出现在同一编号下。引用见下文[引用](#引用)一节。
 
 - [`docs/format-arpk.md`](docs/format-arpk.md) — `.arpk` 资源容器格式
 - [`docs/design-notes.md`](docs/design-notes.md) — 设计取舍、踩过的坑、bug 是怎么被找出来的
